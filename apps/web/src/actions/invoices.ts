@@ -885,7 +885,33 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
       return { success: false, message: dfeRes.error, docsReceived: 0, error: dfeRes.error };
     }
 
-    // Carregar cache atual
+    if (dfeRes.cStat === "656") {
+      return {
+        success: false,
+        message: `SEFAZ bloqueou temporariamente (656 - Consumo Indevido). A SEFAZ exige aguardar 1 hora após não haver novos documentos antes de sincronizar novamente.`,
+        docsReceived: 0,
+        cStat: dfeRes.cStat,
+        xMotivo: dfeRes.xMotivo,
+        error: dfeRes.xMotivo,
+      };
+    }
+
+    // Carregar chaves já persistidas no banco para evitar sobrescrever XML completo por resumo
+    const dbExistingRows = await prisma.$queryRawUnsafe<Array<{ accessKey: string; payloadJson: string }>>(
+      `SELECT "accessKey", "payloadJson" FROM "radar_invoices" WHERE "companyId" = $1`,
+      company.id
+    ).catch(() => []);
+    const dbExistingFullKeys = new Set<string>();
+    for (const row of dbExistingRows) {
+      try {
+        const parsed = JSON.parse(row.payloadJson);
+        if (Array.isArray(parsed?.itemsPreview) && parsed.itemsPreview.length > 0) {
+          dbExistingFullKeys.add(row.accessKey);
+        }
+      } catch {}
+    }
+
+    // Carregar cache atual (somente para ambientes locais com FS gravável)
     const candidatePaths = [
       path.join(process.cwd(), "apps", "web", "src", "data", "real_radar_invoices.json"),
       path.join(process.cwd(), "src", "data", "real_radar_invoices.json"),
@@ -961,8 +987,8 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
           itemsPreview.push({ name, quantity: qty, unit, unitCost, totalCost, barcode, ncm, cfop });
         }
 
-        // Se já existia e o novo também for só resumo, pula; se o novo for XML completo (procNFe), atualiza!
-        if (existingKeys.has(accessKey) && itemsPreview.length === 0) continue;
+        // Se já existe no banco com XML completo e o novo veio só resumo, preserva o completo
+        if (dbExistingFullKeys.has(accessKey) && itemsPreview.length === 0) continue;
 
         const newRadarInv: RadarInvoice = {
           accessKey,
@@ -982,23 +1008,23 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
           itemsPreview,
         };
 
-        cachedList.unshift(newRadarInv);
+        if (!existingKeys.has(accessKey) || itemsPreview.length > 0) {
+          cachedList.unshift(newRadarInv);
+        }
 
         // Persiste no banco de dados (PostgreSQL) para funcionar em produção (Vercel)
-        try {
-          await prisma.$executeRawUnsafe(
-            `INSERT INTO "radar_invoices" ("companyId", "accessKey", "issueDate", "payloadJson", "createdAt")
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT ("companyId", "accessKey") DO UPDATE SET
-               "issueDate" = EXCLUDED."issueDate",
-               "payloadJson" = EXCLUDED."payloadJson"`,
-            company.id,
-            accessKey,
-            dhEmi,
-            JSON.stringify(newRadarInv),
-            new Date().toISOString()
-          );
-        } catch {}
+        await prisma.$executeRawUnsafe(
+          `INSERT INTO "radar_invoices" ("companyId", "accessKey", "issueDate", "payloadJson", "createdAt")
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT ("companyId", "accessKey") DO UPDATE SET
+             "issueDate" = EXCLUDED."issueDate",
+             "payloadJson" = EXCLUDED."payloadJson"`,
+          company.id,
+          accessKey,
+          dhEmi,
+          JSON.stringify(newRadarInv),
+          new Date().toISOString()
+        );
 
         existingKeys.add(accessKey);
         newDocsCount++;
