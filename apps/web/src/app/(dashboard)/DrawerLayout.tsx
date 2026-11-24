@@ -70,7 +70,7 @@ const ROUTE_DEFINITIONS: Record<string, { title: string; iconName: string }> = {
   "/assets": { title: "Ativo Imobilizado", iconName: "Shield" },
   "/stock/new": { title: "Cadastrar Produto", iconName: "Package" },
   "/purchases": { title: "Pedidos de Compra & Cotações", iconName: "ClipboardList" },
-  "/suppliers": { title: "Fornecedores", iconName: "Truck" },
+  "/suppliers": { title: "Cadastro de Fornecedores", iconName: "Truck" },
   "/mercadologico": { title: "Categorias", iconName: "Tag" },
   "/restaurant/pdv": { title: "PDV Mesas", iconName: "Utensils" },
   "/restaurant/kds": { title: "Cozinha (KDS)", iconName: "ChefHat" },
@@ -445,7 +445,7 @@ export function DrawerLayout({
               title: "Compras & Fornecedores",
               items: [
                 hasModule("PURCHASES") && { href: "/purchases", icon: <ClipboardList size={15} />, label: "Pedidos de Compra & Cotações", active: Boolean(pathname?.startsWith("/purchases")) },
-                hasModule("SUPPLIERS") && { href: "/suppliers", icon: <Truck size={15} />, label: "Fornecedores", active: pathname === "/suppliers" },
+                hasModule("SUPPLIERS") && { href: "/suppliers", icon: <Truck size={15} />, label: "Cadastro de Fornecedores", active: pathname === "/suppliers" },
                 hasModule("PURCHASES") && { href: "/reports/purchases-by-supplier", icon: <BarChart2 size={15} />, label: "Compras por Fornecedor", active: pathname === "/reports/purchases-by-supplier" },
               ].filter(Boolean) as Array<{ href: string; icon: React.ReactNode; label: string; active: boolean }>,
             },
