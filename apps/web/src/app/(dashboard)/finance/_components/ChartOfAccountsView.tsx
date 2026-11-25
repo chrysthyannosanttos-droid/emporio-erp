@@ -21,7 +21,7 @@ interface AccountItem {
 }
 
 function buildLiveAccounts(b: any): AccountItem[] {
-  const cashTotal = (b?.openCashBalance || 0) + (b?.salesCash || 0) + (b?.salesPix || 0);
+  const cashTotal = (b?.openCashBalance || 0) + (b?.salesCash || 0) + (b?.salesPix || 0) + (b?.bankMovementNet || 0);
   const recTotal = (b?.salesDebit || 0) + (b?.salesCredit || 0) + (b?.openReceivables || 0);
   const stockTotal =
     (b?.stockRevenda || 0) +
@@ -46,7 +46,7 @@ function buildLiveAccounts(b: any): AccountItem[] {
     { code: "1.1.1", name: "Disponibilidades Financeiras", type: "SINTETICA", nature: "DEVEDORA", level: 3, balance: cashTotal },
     { code: "1.1.1.01", name: "Caixa Geral / Vendas em Dinheiro", type: "ANALITICA", nature: "DEVEDORA", level: 4, balance: (b?.openCashBalance || 0) + (b?.salesCash || 0), description: "Saldo de abertura de caixa + recebimentos em espécie PDV" },
     { code: "1.1.1.02", name: "Recebimentos PIX (PDV / Conta)", type: "ANALITICA", nature: "DEVEDORA", level: 4, balance: b?.salesPix || 0, description: "Total liquidado via PIX no banco de vendas" },
-    { code: "1.1.1.03", name: "Bancos Conta Movimento (Conciliação)", type: "ANALITICA", nature: "DEVEDORA", level: 4, balance: 0, description: "Depende de importação OFX / lançamento bancário inicial" },
+    { code: "1.1.1.03", name: "Bancos Conta Movimento (Saldo Financeiro)", type: "ANALITICA", nature: "DEVEDORA", level: 4, balance: b?.bankMovementNet || 0, description: "Entradas e recebimentos líquidos menos despesas e contas pagas/baixadas no financeiro" },
 
     { code: "1.1.2", name: "Contas e Direitos a Receber", type: "SINTETICA", nature: "DEVEDORA", level: 3, balance: recTotal },
     { code: "1.1.2.01", name: "Cartão de Débito (PDV)", type: "ANALITICA", nature: "DEVEDORA", level: 4, balance: b?.salesDebit || 0, description: "Vendas registradas em débito no banco" },
@@ -85,8 +85,14 @@ function buildLiveAccounts(b: any): AccountItem[] {
     { code: "4.2", name: "Perdas, Quebras e Avarias Registradas", type: "ANALITICA", nature: "DEVEDORA", level: 2, balance: b?.perdasTotal || 0, description: "Soma real de baixas em Perdas (/losses)" },
 
     // 5. DESPESAS
-    { code: "5", name: "DESPESAS OPERACIONAIS", type: "SINTETICA", nature: "DEVEDORA", level: 1, balance: despesasTotais },
-    { code: "5.1", name: "Saídas e Despesas Lançadas no Financeiro", type: "ANALITICA", nature: "DEVEDORA", level: 2, balance: despesasTotais, description: "Soma real das transações OUTFLOW e PAYABLE lançadas no banco" },
+    { code: "5", name: "DESPESAS OPERACIONAIS (PAGAS)", type: "SINTETICA", nature: "DEVEDORA", level: 1, balance: despesasTotais },
+    { code: "5.1", name: "Despesas Administrativas e Operacionais", type: "SINTETICA", nature: "DEVEDORA", level: 2, balance: despesasTotais },
+    { code: "5.1.01", name: "Salários & Pessoal", type: "ANALITICA", nature: "DEVEDORA", level: 3, balance: b?.despSalarios || 0, description: "Folha, salários e encargos pagos no financeiro" },
+    { code: "5.1.02", name: "Internet & Telefone", type: "ANALITICA", nature: "DEVEDORA", level: 3, balance: b?.despInternet || 0, description: "Contas de internet e telefonia pagas" },
+    { code: "5.1.03", name: "Energia & Água", type: "ANALITICA", nature: "DEVEDORA", level: 3, balance: b?.despEnergiaAgua || 0, description: "Contas de energia elétrica, água e utilidades pagas" },
+    { code: "5.1.04", name: "Aluguel", type: "ANALITICA", nature: "DEVEDORA", level: 3, balance: b?.despAluguel || 0, description: "Aluguel do ponto comercial pago" },
+    { code: "5.1.05", name: "Impostos & Taxas", type: "ANALITICA", nature: "DEVEDORA", level: 3, balance: b?.despImpostos || 0, description: "Guias, impostos e taxas pagas" },
+    { code: "5.1.06", name: "Manutenção & Outras Despesas Fixas", type: "ANALITICA", nature: "DEVEDORA", level: 3, balance: b?.despManutencaoOutras || 0, description: `Demais despesas pagas (Compras de fornecedores pagas R$ ${Number(b?.pagamentosFornecedores || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} não duplicam com CMV)` },
   ];
 }
 

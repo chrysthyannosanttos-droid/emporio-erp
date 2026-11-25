@@ -1179,7 +1179,7 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
 
       const detRegex = /<det\s+nItem="(\d+)">([\s\S]*?)<\/det>/g;
       let dMatch;
-      const items: Array<{ name: string; barcode: string | null; unit: string; quantity: number; unitCost: number; totalCost: number }> = [];
+      const items: Array<{ name: string; barcode: string | null; unit: string; quantity: number; unitCost: number; totalCost: number; ncm: string | null; cfop: string | null }> = [];
       while ((dMatch = detRegex.exec(xml)) !== null) {
         const b = dMatch[2];
         const name = (b.match(/<xProd>(.*?)<\/xProd>/) || [])[1] || "";
@@ -1189,8 +1189,48 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
         const totalCost = parseFloat((b.match(/<vProd>(.*?)<\/vProd>/) || [])[1] || "0");
         let barcode = (b.match(/<cEAN>(.*?)<\/cEAN>/) || [])[1] || null;
         if (barcode === "SEM GTIN" || (barcode && barcode.length < 8)) barcode = null;
-        items.push({ name, barcode, unit, quantity: qty, unitCost, totalCost });
+        const ncm = (b.match(/<NCM>(.*?)<\/NCM>/) || [])[1] || null;
+        const cfop = (b.match(/<CFOP>(.*?)<\/CFOP>/) || [])[1] || null;
+        items.push({ name, barcode, unit, quantity: qty, unitCost, totalCost, ncm, cfop });
       }
+
+      const vNF = parseFloat((xml.match(/<vNF>(.*?)<\/vNF>/) || [])[1] || "0");
+      const vICMS = parseFloat((xml.match(/<vICMS>(.*?)<\/vICMS>/) || [])[1] || "0");
+      const natOp = (xml.match(/<natOp>(.*?)<\/natOp>/) || [])[1] || "COMPRA DE MERCADORIA";
+      const supplierIe = (emitBlock.match(/<IE>(.*?)<\/IE>/) || [])[1] || "";
+      const isResumo = fullDoc.schema?.includes("resNFe") || xml.includes("<resNFe");
+
+      const radarItem: RadarInvoice = {
+        accessKey: cleanKey,
+        invoiceNum: nNF,
+        series: serie,
+        naturezaOp: natOp,
+        issueDate: dhEmi,
+        supplierName: supplierName || "Fornecedor",
+        supplierCnpj,
+        supplierIe,
+        totalAmount: vNF,
+        totalIcms: vICMS,
+        statusManifest: isResumo && items.length === 0 ? "AGUARDANDO_MANIFESTACAO" : "CIENCIA_EMITIDA",
+        xmlAvailable: !isResumo || items.length > 0,
+        imported: false,
+        nsu: fullDoc.nsu || nNF.padStart(15, "0"),
+        itemsPreview: items,
+      };
+
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO "radar_invoices" ("companyId", "accessKey", "issueDate", "payloadJson", "createdAt")
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT ("companyId", "accessKey") DO UPDATE SET
+           "issueDate" = EXCLUDED."issueDate",
+           "payloadJson" = EXCLUDED."payloadJson"`,
+        company.id,
+        cleanKey,
+        dhEmi,
+        JSON.stringify(radarItem),
+        new Date().toISOString()
+      );
+      revalidatePath("/invoices");
 
       return {
         success: true,

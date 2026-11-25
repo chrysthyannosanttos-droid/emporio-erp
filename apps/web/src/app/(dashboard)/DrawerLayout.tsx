@@ -79,6 +79,7 @@ const ROUTE_DEFINITIONS: Record<string, { title: string; iconName: string }> = {
   "/finance": { title: "Financeiro", iconName: "Wallet" },
   "/reports": { title: "Relatórios & BI", iconName: "FileText" },
   "/guide": { title: "Guia & Demonstração", iconName: "BookOpen" },
+  "/pops": { title: "POPs & Manuais", iconName: "BookOpen" },
   "/settings/terminals": { title: "Terminais PDV", iconName: "Monitor" },
   "/settings/pdv-screensaver": { title: "Descanso de Tela PDV", iconName: "Monitor" },
   "/settings/modules": { title: "Lojas & Módulos", iconName: "Building2" },
@@ -169,6 +170,7 @@ export function DrawerLayout({
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     vendas: true,
     fiscal: true,
+    manuais: true,
   });
 
   const toggleMenuGroup = (groupKey: string) => {
@@ -486,6 +488,13 @@ export function DrawerLayout({
                 hasModule("REPORTS") && { href: "/reports", icon: <FileText size={15} />, label: "Relatórios & BI", active: pathname === "/reports" },
               ].filter(Boolean) as Array<{ href: string; icon: React.ReactNode; label: string; active: boolean }>,
             },
+            {
+              key: "manuais",
+              title: "Manuais & POPs",
+              items: [
+                { href: "/pops", icon: <BookOpen size={15} />, label: "POPs & Manuais (Todos)", active: Boolean(pathname?.startsWith("/pops")) },
+              ],
+            },
             ...(userRole.toUpperCase() === "ADMIN"
               ? [
                   {
@@ -566,6 +575,14 @@ export function DrawerLayout({
 
       {/* Novidades & Logout */}
       <div className="p-3 border-t border-gray-100 shrink-0 space-y-2">
+        <Link
+          href="/pops"
+          onClick={() => handleNavigate("/pops")}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-all"
+        >
+          <BookOpen size={14} className="text-indigo-600" />
+          <span>POPs &amp; Manuais (Guias)</span>
+        </Link>
         {isMasterEligible && (
           <button
             onClick={async () => {

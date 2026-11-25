@@ -306,6 +306,31 @@ export default function InvoicesPage() {
   const [isRadarSyncing, setIsRadarSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const [radarKeySearch, setRadarKeySearch] = useState("");
+  const [searchingRadarKey, setSearchingRadarKey] = useState(false);
+
+  const handleRadarLookupKey = async () => {
+    const clean = radarKeySearch.replace(/\D/g, "");
+    if (clean.length !== 44) {
+      setErrorMsg("Para buscar direto na SEFAZ, digite ou cole a Chave de Acesso completa com 44 dígitos.");
+      return;
+    }
+    setSearchingRadarKey(true);
+    setErrorMsg("");
+    setManifestSuccess("");
+    try {
+      const res = await lookupNFeByAccessKeyAction(clean);
+      if (res.foundInSefaz) {
+        setManifestSuccess(res.message);
+        await loadRadar();
+      } else {
+        setErrorMsg(res.message);
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || "Erro ao consultar chave na SEFAZ.");
+    } finally {
+      setSearchingRadarKey(false);
+    }
+  };
   const [manifestSuccess, setManifestSuccess] = useState<string | null>(null);
   const [manifestError, setManifestError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -887,15 +912,34 @@ export default function InvoicesPage() {
             )}
 
             {/* Busca e Indicadores */}
-            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-3 shrink-0 flex items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-md">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={15} />
-                <input
-                  value={radarKeySearch}
-                  onChange={e => setRadarKeySearch(e.target.value)}
-                  placeholder="Filtrar por Chave de 44 dígitos, NF ou Fornecedor..."
-                  className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 text-gray-900 rounded-xl outline-none focus:border-blue-500 text-xs font-medium"
-                />
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-3 shrink-0 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-1 max-w-2xl">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={15} />
+                  <input
+                    value={radarKeySearch}
+                    onChange={e => setRadarKeySearch(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === "Enter" && radarKeySearch.replace(/\D/g, "").length === 44) {
+                        e.preventDefault();
+                        handleRadarLookupKey();
+                      }
+                    }}
+                    placeholder="Filtrar ou colar Chave de 44 dígitos para buscar na SEFAZ..."
+                    className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 text-gray-900 rounded-xl outline-none focus:border-blue-500 text-xs font-medium"
+                  />
+                </div>
+                {radarKeySearch.replace(/\D/g, "").length >= 20 && (
+                  <button
+                    type="button"
+                    disabled={searchingRadarKey}
+                    onClick={handleRadarLookupKey}
+                    className="shrink-0 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {searchingRadarKey ? <Loader2 size={14} className="animate-spin" /> : <Radio size={14} />}
+                    {searchingRadarKey ? "Buscando na SEFAZ..." : "Buscar Chave na SEFAZ"}
+                  </button>
+                )}
               </div>
 
               {purchaseOrders.length > 0 && (

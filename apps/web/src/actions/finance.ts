@@ -4,6 +4,7 @@ import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/session";
 import { resolveActiveCompany } from "@/lib/tenant";
+import { logAudit } from "./audit";
 
 function addDays(offset: number): Date {
   const d = new Date();
@@ -76,9 +77,14 @@ export async function getFinanceData() {
           supplier: t.provider || "Fornecedor",
           due: toBrDate(d),
           dueDate: toIsoDate(d),
+          paymentDate: t.paymentDate ? toBrDate(new Date(t.paymentDate)) : "",
+          paymentDateIso: t.paymentDate ? toIsoDate(new Date(t.paymentDate)) : "",
           amount: Math.abs(Number(t.amount)),
           status: (t.status as "PENDING" | "PAID" | "OVERDUE") || "PENDING",
+          reconciled: Boolean(t.reconciled),
+          reconciledAt: t.reconciledAt ? toBrDate(new Date(t.reconciledAt)) : "",
           category: t.category || "Fornecedores",
+          paymentMethod: t.paymentMethod || "",
           daysLeft,
         };
       });
@@ -94,8 +100,14 @@ export async function getFinanceData() {
           customer: t.provider || "Cliente / Adquirente",
           due: toBrDate(d),
           dueDate: toIsoDate(d),
+          paymentDate: t.paymentDate ? toBrDate(new Date(t.paymentDate)) : "",
+          paymentDateIso: t.paymentDate ? toIsoDate(new Date(t.paymentDate)) : "",
           amount: Math.abs(Number(t.amount)),
           status: (t.status as "PENDING" | "RECEIVED" | "OVERDUE") || "PENDING",
+          reconciled: Boolean(t.reconciled),
+          reconciledAt: t.reconciledAt ? toBrDate(new Date(t.reconciledAt)) : "",
+          category: t.category || "Vendas",
+          paymentMethod: t.paymentMethod || "",
           daysLeft,
         };
       });
@@ -117,11 +129,19 @@ export async function getFinanceData() {
           id: t.id,
           date: toBrDate(d),
           isoDate: toIsoDate(d),
+          dueDateIso: toIsoDate(new Date(t.dueDate)),
           desc: t.description,
           cat: t.category || (isOut ? "Despesas" : "Vendas"),
           status: (t.status === "RECEIVED" ? "PAID" : t.status) as "PAID" | "PENDING" | "OVERDUE",
+          rawStatus: t.status,
+          rawType: t.type as "INFLOW" | "OUTFLOW" | "PAYABLE" | "RECEIVABLE",
+          provider: t.provider || "",
           amount: val,
           method: t.paymentMethod || "Banco / Caixa",
+          reconciled: Boolean(t.reconciled),
+          reconciledAt: t.reconciledAt ? toBrDate(new Date(t.reconciledAt)) : "",
+          isSale: false,
+          saleId: undefined as string | undefined,
         };
       });
 
@@ -139,11 +159,17 @@ export async function getFinanceData() {
         id: `sale-${s.id}`,
         date: toBrDate(d),
         isoDate: toIsoDate(d),
+        dueDateIso: toIsoDate(d),
         desc: `Venda PDV #${s.id.slice(0, 6).toUpperCase()} (${method})`,
         cat: "Vendas PDV",
         status: "PAID" as const,
+        rawStatus: "PAID",
+        rawType: "INFLOW" as const,
+        provider: "",
         amount: amountVal,
         method,
+        isSale: true,
+        saleId: s.id,
       };
     });
 
@@ -173,8 +199,10 @@ export async function getFinanceData() {
         credit: expected * 0.2,
         debit: expected * 0.15,
         withdrawals: 0,
+        initialValue: Number(crAny.initialValue || 0),
         expected,
         counted,
+        rawStatus: cr.status as "OPEN" | "CLOSED",
         status: Math.abs(counted - expected) < 0.05 ? ("OK" as const) : ("DIFF" as const),
       };
     });
@@ -206,28 +234,73 @@ export async function createFinanceTransaction(input: {
   amount: number;
   dueDate?: string;
   provider?: string;
+  paymentMethod?: string;
+  recurrenceMode?: "SINGLE" | "FIXED" | "INSTALLMENTS";
+  recurrenceCount?: number;
 }) {
   try {
-    const company = await ensureCompany();
-    const due = input.dueDate ? new Date(`${input.dueDate}T12:00:00`) : new Date();
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    const baseDue = input.dueDate ? new Date(`${input.dueDate}T12:00:00`) : new Date();
     const isImmediate = input.type === "INFLOW" || input.type === "OUTFLOW";
+    const mode = input.recurrenceMode || "SINGLE";
+    const count =
+      !isImmediate && mode !== "SINGLE"
+        ? Math.min(24, Math.max(2, Math.floor(Number(input.recurrenceCount || 1))))
+        : 1;
 
-    await prisma.transaction.create({
-      data: {
+    const unitAmount =
+      mode === "INSTALLMENTS" && count > 1
+        ? Number((Math.abs(Number(input.amount)) / count).toFixed(2))
+        : Math.abs(Number(input.amount));
+
+    const records = Array.from({ length: count }, (_, idx) => {
+      const d = new Date(baseDue);
+      const targetMonth = baseDue.getMonth() + idx;
+      d.setMonth(targetMonth);
+      // Evita pular de mês quando o dia é 29/30/31 (ex.: 31/01 -> 28/02)
+      if (d.getDate() !== baseDue.getDate()) {
+        d.setDate(0);
+      }
+
+      const monthLabel = `${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+      const suffix =
+        count > 1
+          ? mode === "FIXED"
+            ? ` (${monthLabel})`
+            : ` (${idx + 1}/${count})`
+          : "";
+
+      return {
         companyId: company.id,
         type: input.type,
-        description: input.description,
+        description: `${input.description.trim()}${suffix}`,
         category: input.category,
-        amount: Math.abs(Number(input.amount)),
-        provider: input.provider || (input.type === "PAYABLE" ? "Fornecedor" : "Cliente"),
-        dueDate: due,
-        paymentDate: isImmediate ? due : null,
+        amount: unitAmount,
+        provider: input.provider?.trim() || (input.type === "PAYABLE" ? "Fornecedor" : "Cliente"),
+        paymentMethod: isImmediate ? input.paymentMethod || "Caixa" : input.paymentMethod || null,
+        dueDate: d,
+        paymentDate: isImmediate ? d : null,
         status: isImmediate ? "PAID" : "PENDING",
-      },
+        installment: idx + 1,
+        totalInstallments: count,
+      };
+    });
+
+    await prisma.transaction.createMany({ data: records });
+
+    await logAudit({
+      operation: "FINANCE_CREATE",
+      action: "CREATE",
+      entity: "Transaction",
+      entityId: company.id,
+      newValue: `${input.description.trim()} | ${input.type} | ${count}x R$ ${unitAmount.toFixed(2)}`,
+      companyId: company.id,
+      userId: session?.userId,
     });
 
     revalidatePath("/finance");
-    return { success: true };
+    revalidatePath("/");
+    return { success: true, createdCount: records.length };
   } catch (err: any) {
     console.error("Erro em createFinanceTransaction:", err);
     return { success: false, error: err.message };
@@ -237,20 +310,417 @@ export async function createFinanceTransaction(input: {
 export async function updateFinanceTransactionStatus(input: {
   id: string;
   status: "PAID" | "RECEIVED";
+  paymentMethod?: string;
+  paymentDate?: string;
+  interestOrFine?: number;
+  discount?: number;
 }) {
   try {
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    const existing = await prisma.transaction.findFirst({
+      where: { id: input.id, companyId: company.id },
+    });
+    if (!existing) {
+      return { success: false, error: "Lançamento não encontrado." };
+    }
+
+    const baseAmount = Math.abs(Number(existing.amount || 0));
+    const addition = Math.max(0, Number(input.interestOrFine || 0));
+    const discount = Math.max(0, Number(input.discount || 0));
+    const finalAmount = Math.max(0.01, Number((baseAmount + addition - discount).toFixed(2)));
+    const paidAt = input.paymentDate ? new Date(`${input.paymentDate}T12:00:00`) : new Date();
+
     await prisma.transaction.update({
-      where: { id: input.id },
+      where: { id: existing.id },
       data: {
         status: input.status,
-        paymentDate: new Date(),
+        amount: finalAmount,
+        paymentDate: paidAt,
+        paymentMethod: input.paymentMethod?.trim() || existing.paymentMethod || "PIX",
       },
     });
+
+    await logAudit({
+      operation: "FINANCE_SETTLE",
+      action: "UPDATE",
+      entity: "Transaction",
+      entityId: existing.id,
+      oldValue: `${existing.description} | R$ ${baseAmount.toFixed(2)} | ${existing.status}`,
+      newValue: `${existing.description} | R$ ${finalAmount.toFixed(2)} | ${input.status} (${input.paymentMethod || existing.paymentMethod || "PIX"})`,
+      companyId: company.id,
+      userId: session?.userId,
+    });
+
     revalidatePath("/finance");
+    revalidatePath("/");
     return { success: true };
   } catch (err: any) {
     console.error("Erro em updateFinanceTransactionStatus:", err);
     return { success: false, error: err.message };
+  }
+}
+
+export async function batchSettleFinanceTransactions(input: {
+  ids: string[];
+  status: "PAID" | "RECEIVED";
+  paymentMethod?: string;
+  paymentDate?: string;
+}) {
+  try {
+    const company = await ensureCompany();
+    if (!input.ids.length) return { success: true, count: 0 };
+    const paidAt = input.paymentDate ? new Date(`${input.paymentDate}T12:00:00`) : new Date();
+
+    const res = await prisma.transaction.updateMany({
+      where: { id: { in: input.ids }, companyId: company.id },
+      data: {
+        status: input.status,
+        paymentDate: paidAt,
+        ...(input.paymentMethod ? { paymentMethod: input.paymentMethod.trim() } : {}),
+      },
+    });
+
+    revalidatePath("/finance");
+    revalidatePath("/");
+    return { success: true, count: res.count };
+  } catch (err: any) {
+    console.error("Erro em batchSettleFinanceTransactions:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateFinanceTransaction(input: {
+  id: string;
+  type: "INFLOW" | "OUTFLOW" | "PAYABLE" | "RECEIVABLE";
+  description: string;
+  category: string;
+  amount: number;
+  dueDate: string;
+  provider?: string;
+  paymentMethod?: string;
+  status?: "PENDING" | "PAID" | "RECEIVED" | "OVERDUE";
+}) {
+  try {
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    const existing = await prisma.transaction.findFirst({
+      where: { id: input.id, companyId: company.id },
+    });
+    if (!existing) {
+      return { success: false, error: "Lançamento não encontrado nesta empresa." };
+    }
+
+    const cleanAmount = Math.abs(Number(input.amount || 0));
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return { success: false, error: "Informe um valor maior que zero." };
+    }
+
+    const due = input.dueDate ? new Date(`${input.dueDate}T12:00:00`) : existing.dueDate;
+    const isImmediate = input.type === "INFLOW" || input.type === "OUTFLOW";
+    const nextStatus =
+      input.status || (isImmediate ? "PAID" : (existing.status as any) || "PENDING");
+    const isSettled = nextStatus === "PAID" || nextStatus === "RECEIVED";
+
+    await prisma.$transaction(async (tx) => {
+      await tx.transaction.update({
+        where: { id: existing.id },
+        data: {
+          type: input.type,
+          description: input.description.trim(),
+          category: input.category || existing.category,
+          amount: cleanAmount,
+          provider: input.provider?.trim() || null,
+          paymentMethod: input.paymentMethod?.trim() || existing.paymentMethod || null,
+          dueDate: due,
+          status: nextStatus,
+          paymentDate: isSettled ? existing.paymentDate || new Date() : null,
+        },
+      });
+
+      // Ajustar creditUsed de funcionário caso seja título de Crediário Funcionários
+      if (existing.category === "Crediário Funcionários" && existing.provider) {
+        const oldOpen = existing.status !== "RECEIVED" ? Math.abs(Number(existing.amount || 0)) : 0;
+        const newOpen = nextStatus !== "RECEIVED" ? cleanAmount : 0;
+        const delta = newOpen - oldOpen;
+        if (Math.abs(delta) > 0.005) {
+          const emp = await tx.customer.findFirst({
+            where: {
+              companyId: company.id,
+              taxRegime: "FUNCIONARIO",
+              name: { equals: existing.provider.trim(), mode: "insensitive" },
+            },
+          });
+          if (emp) {
+            const nextUsed = Math.max(0, Number(emp.creditUsed || 0) + delta);
+            await tx.customer.update({
+              where: { id: emp.id },
+              data: { creditUsed: nextUsed },
+            });
+          }
+        }
+      }
+    });
+
+    await logAudit({
+      operation: "FINANCE_EDIT",
+      action: "UPDATE",
+      entity: "Transaction",
+      entityId: existing.id,
+      oldValue: `${existing.description} | R$ ${Number(existing.amount).toFixed(2)} | ${existing.status}`,
+      newValue: `${input.description.trim()} | R$ ${cleanAmount.toFixed(2)} | ${nextStatus}`,
+      companyId: company.id,
+      userId: session?.userId,
+    });
+
+    revalidatePath("/finance");
+    revalidatePath("/");
+    revalidatePath("/reports");
+    revalidatePath("/customers");
+    return { success: true };
+  } catch (err: any) {
+    console.error("Erro em updateFinanceTransaction:", err);
+    return { success: false, error: err.message || "Erro ao editar lançamento." };
+  }
+}
+
+export async function toggleReconcileTransactionsAction(input: {
+  ids: string[];
+  reconciled: boolean;
+  adjustedAmount?: number;
+}) {
+  try {
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    if (!input.ids.length) return { success: true, count: 0 };
+
+    if (input.ids.length === 1 && input.adjustedAmount !== undefined) {
+      const cleanAmount = Math.max(0.01, Math.abs(Number(input.adjustedAmount)));
+      await prisma.transaction.updateMany({
+        where: { id: input.ids[0], companyId: company.id },
+        data: {
+          reconciled: input.reconciled,
+          reconciledAt: input.reconciled ? new Date() : null,
+          amount: cleanAmount,
+        },
+      });
+    } else {
+      await prisma.transaction.updateMany({
+        where: { id: { in: input.ids }, companyId: company.id },
+        data: {
+          reconciled: input.reconciled,
+          reconciledAt: input.reconciled ? new Date() : null,
+        },
+      });
+    }
+
+    await logAudit({
+      operation: input.reconciled ? "FINANCE_RECONCILE" : "FINANCE_UNRECONCILE",
+      action: "UPDATE",
+      entity: "Transaction",
+      entityId: input.ids[0],
+      newValue: `${input.ids.length} lançamento(s) | reconciled=${input.reconciled}`,
+      companyId: company.id,
+      userId: session?.userId,
+    });
+
+    revalidatePath("/finance");
+    return { success: true, count: input.ids.length };
+  } catch (err: any) {
+    console.error("Erro em toggleReconcileTransactionsAction:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function reopenFinanceTransaction(id: string) {
+  try {
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    const existing = await prisma.transaction.findFirst({
+      where: { id, companyId: company.id },
+    });
+    if (!existing) {
+      return { success: false, error: "Lançamento não encontrado." };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.transaction.update({
+        where: { id: existing.id },
+        data: {
+          status: "PENDING",
+          paymentDate: null,
+          reconciled: false,
+          reconciledAt: null,
+        },
+      });
+
+      if (existing.category === "Crediário Funcionários" && existing.status === "RECEIVED" && existing.provider) {
+        const emp = await tx.customer.findFirst({
+          where: {
+            companyId: company.id,
+            taxRegime: "FUNCIONARIO",
+            name: { equals: existing.provider.trim(), mode: "insensitive" },
+          },
+        });
+        if (emp) {
+          await tx.customer.update({
+            where: { id: emp.id },
+            data: { creditUsed: { increment: Math.abs(Number(existing.amount || 0)) } },
+          });
+        }
+      }
+    });
+
+    await logAudit({
+      operation: "FINANCE_REOPEN",
+      action: "UPDATE",
+      entity: "Transaction",
+      entityId: existing.id,
+      oldValue: `${existing.description} | ${existing.status}`,
+      newValue: "PENDING",
+      companyId: company.id,
+      userId: session?.userId,
+    });
+
+    revalidatePath("/finance");
+    revalidatePath("/");
+    revalidatePath("/customers");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao estornar baixa." };
+  }
+}
+
+export async function deleteFinanceTransaction(id: string) {
+  try {
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    const existing = await prisma.transaction.findFirst({
+      where: { id, companyId: company.id },
+    });
+    if (!existing) {
+      return { success: false, error: "Lançamento não encontrado." };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (existing.category === "Crediário Funcionários" && existing.status !== "RECEIVED" && existing.provider) {
+        const emp = await tx.customer.findFirst({
+          where: {
+            companyId: company.id,
+            taxRegime: "FUNCIONARIO",
+            name: { equals: existing.provider.trim(), mode: "insensitive" },
+          },
+        });
+        if (emp) {
+          const nextUsed = Math.max(0, Number(emp.creditUsed || 0) - Math.abs(Number(existing.amount || 0)));
+          await tx.customer.update({
+            where: { id: emp.id },
+            data: { creditUsed: nextUsed },
+          });
+        }
+      }
+      await tx.transaction.delete({ where: { id: existing.id } });
+    });
+
+    await logAudit({
+      operation: "FINANCE_DELETE",
+      action: "DELETE",
+      entity: "Transaction",
+      entityId: existing.id,
+      oldValue: `${existing.description} | R$ ${Number(existing.amount).toFixed(2)} | ${existing.type}`,
+      newValue: "DELETED",
+      companyId: company.id,
+      userId: session?.userId,
+    });
+
+    revalidatePath("/finance");
+    revalidatePath("/");
+    revalidatePath("/reports");
+    revalidatePath("/customers");
+    return { success: true };
+  } catch (err: any) {
+    console.error("Erro em deleteFinanceTransaction:", err);
+    return { success: false, error: err.message || "Erro ao excluir lançamento." };
+  }
+}
+
+export async function updateCashRegisterClosing(input: {
+  id: string;
+  initialValue: number;
+  expectedValue: number;
+  finalValue: number;
+  status: "OPEN" | "CLOSED";
+}) {
+  try {
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    const existing = await prisma.cashRegister.findFirst({
+      where: { id: input.id, companyId: company.id },
+    });
+    if (!existing) {
+      return { success: false, error: "Fechamento de caixa não encontrado." };
+    }
+
+    await prisma.cashRegister.update({
+      where: { id: existing.id },
+      data: {
+        initialValue: Number(input.initialValue || 0),
+        expectedValue: Number(input.expectedValue || 0),
+        finalValue: Number(input.finalValue || 0),
+        status: input.status,
+        closingTime: input.status === "CLOSED" ? existing.closingTime || new Date() : null,
+      },
+    });
+
+    await logAudit({
+      operation: "CASH_REGISTER_EDIT",
+      action: "UPDATE",
+      entity: "CashRegister",
+      entityId: existing.id,
+      oldValue: `Esperado: ${Number(existing.expectedValue || 0).toFixed(2)} | Contado: ${Number(existing.finalValue || 0).toFixed(2)}`,
+      newValue: `Esperado: ${Number(input.expectedValue || 0).toFixed(2)} | Contado: ${Number(input.finalValue || 0).toFixed(2)} | ${input.status}`,
+      companyId: company.id,
+      userId: session?.userId,
+    });
+
+    revalidatePath("/finance");
+    revalidatePath("/finance/cash-closings");
+    revalidatePath("/pdv");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao editar fechamento." };
+  }
+}
+
+export async function deleteCashRegisterClosing(id: string) {
+  try {
+    const [company, session] = await Promise.all([ensureCompany(), getSession()]);
+    const existing = await prisma.cashRegister.findFirst({
+      where: { id, companyId: company.id },
+    });
+    if (!existing) {
+      return { success: false, error: "Caixa não encontrado." };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.sale.updateMany({
+        where: { cashRegisterId: existing.id },
+        data: { cashRegisterId: null },
+      });
+      await tx.cashRegister.delete({ where: { id: existing.id } });
+    });
+
+    await logAudit({
+      operation: "CASH_REGISTER_DELETE",
+      action: "DELETE",
+      entity: "CashRegister",
+      entityId: existing.id,
+      oldValue: `Caixa #${existing.id.slice(0, 8)} | Abertura: ${existing.openingTime.toISOString()}`,
+      newValue: "DELETED",
+      companyId: company.id,
+      userId: session?.userId,
+    });
+
+    revalidatePath("/finance");
+    revalidatePath("/finance/cash-closings");
+    revalidatePath("/pdv");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao excluir fechamento de caixa." };
   }
 }
 
@@ -386,10 +856,57 @@ export async function getChartOfAccountsData() {
       0
     );
 
-    // 5. Despesas Operacionais (Transações OUTFLOW / PAYABLE)
-    const despOutflows = transactions
-      .filter((t) => t.type === "OUTFLOW" || t.type === "PAYABLE")
+    // 1.1.1.03 Saldo líquido das movimentações financeiras pagas/recebidas (fora vendas PDV)
+    const settledInflowsTx = transactions
+      .filter((t) => t.type === "INFLOW" || (t.type === "RECEIVABLE" && t.status === "RECEIVED"))
       .reduce((acc, t) => acc + Math.abs(Number(t.amount || 0)), 0);
+
+    const settledOutflowsTx = transactions
+      .filter((t) => t.type === "OUTFLOW" || (t.type === "PAYABLE" && t.status === "PAID"))
+      .reduce((acc, t) => acc + Math.abs(Number(t.amount || 0)), 0);
+
+    const bankMovementNet = settledInflowsTx - settledOutflowsTx;
+
+    // 5. Despesas Operacionais reais pagas por categoria (exclui compras de Fornecedores para não duplicar com Estoque/CMV)
+    const settledExpenseTxs = transactions.filter(
+      (t) => t.type === "OUTFLOW" || (t.type === "PAYABLE" && t.status === "PAID")
+    );
+
+    let despSalarios = 0;
+    let despInternet = 0;
+    let despEnergiaAgua = 0;
+    let despAluguel = 0;
+    let despImpostos = 0;
+    let despManutencaoOutras = 0;
+    let pagamentosFornecedores = 0;
+
+    for (const t of settledExpenseTxs) {
+      const amt = Math.abs(Number(t.amount || 0));
+      const cat = (t.category || "").toLowerCase();
+      if (cat.includes("fornecedor")) {
+        pagamentosFornecedores += amt;
+      } else if (cat.includes("salário") || cat.includes("salario") || cat.includes("pessoal")) {
+        despSalarios += amt;
+      } else if (cat.includes("internet") || cat.includes("telefone")) {
+        despInternet += amt;
+      } else if (cat.includes("energia") || cat.includes("água") || cat.includes("agua") || cat.includes("utilidade")) {
+        despEnergiaAgua += amt;
+      } else if (cat.includes("aluguel")) {
+        despAluguel += amt;
+      } else if (cat.includes("imposto") || cat.includes("taxa")) {
+        despImpostos += amt;
+      } else {
+        despManutencaoOutras += amt;
+      }
+    }
+
+    const despOutflows =
+      despSalarios +
+      despInternet +
+      despEnergiaAgua +
+      despAluguel +
+      despImpostos +
+      despManutencaoOutras;
 
     return {
       success: true,
@@ -400,6 +917,7 @@ export async function getChartOfAccountsData() {
         salesPix,
         salesDebit,
         salesCredit,
+        bankMovementNet,
         openReceivables,
         stockRevenda,
         stockInsumos,
@@ -414,6 +932,13 @@ export async function getChartOfAccountsData() {
         cmvVendas,
         perdasTotal,
         despOutflows,
+        despSalarios,
+        despInternet,
+        despEnergiaAgua,
+        despAluguel,
+        despImpostos,
+        despManutencaoOutras,
+        pagamentosFornecedores,
       },
     };
   } catch (err: any) {

@@ -501,6 +501,8 @@ model Transaction {
   dueDate       DateTime
   paymentDate   DateTime?
   status        String    @default("PENDING")
+  reconciled    Boolean   @default(false)
+  reconciledAt  DateTime?
   provider      String?
   attachmentUrl String?
 

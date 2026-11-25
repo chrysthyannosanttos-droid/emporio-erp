@@ -14,17 +14,32 @@ import {
   Download,
   Landmark,
   Briefcase,
+  Pencil,
+  Trash2,
+  RotateCcw,
 } from "lucide-react";
-import { BankReconciliationView } from "./_components/BankReconciliationView";
+import { RealReconciliationPanel } from "./_components/RealReconciliationPanel";
 import { ChartOfAccountsView } from "./_components/ChartOfAccountsView";
 import { FolderTree } from "lucide-react";
 import {
   getFinanceData,
   createFinanceTransaction,
+  updateFinanceTransaction,
   updateFinanceTransactionStatus,
+  batchSettleFinanceTransactions,
+  reopenFinanceTransaction,
+  deleteFinanceTransaction,
+  updateCashRegisterClosing,
+  deleteCashRegisterClosing,
   getEmployeeCrediarioData,
   settleEmployeeCrediario,
 } from "@/actions/finance";
+import {
+  getSaleByIdAdmin,
+  cancelOrDeleteSaleAdmin,
+  SaleAdminRecord,
+} from "@/actions/salesAdmin";
+import { SaleEditModal, SaleDeleteCancelModal } from "@/components/SaleAdminModals";
 
 // ─── Types ───────────────────────────────────────
 type TabKey = "cashflow" | "reconciliation" | "closings" | "payable" | "receivable" | "crediario" | "chart-of-accounts";
@@ -32,11 +47,20 @@ type TabKey = "cashflow" | "reconciliation" | "closings" | "payable" | "receivab
 interface Transaction {
   id: string;
   date: string;
+  isoDate?: string;
+  dueDateIso?: string;
   desc: string;
   cat: string;
   status: "PAID" | "PENDING" | "OVERDUE";
+  rawStatus?: string;
+  rawType?: "INFLOW" | "OUTFLOW" | "PAYABLE" | "RECEIVABLE";
+  provider?: string;
   amount: number;
   method?: string;
+  reconciled?: boolean;
+  reconciledAt?: string;
+  isSale?: boolean;
+  saleId?: string;
 }
 
 interface CashClosing {
@@ -50,8 +74,10 @@ interface CashClosing {
   credit: number;
   debit: number;
   withdrawals: number;
+  initialValue?: number;
   expected: number;
   counted: number;
+  rawStatus?: "OPEN" | "CLOSED";
   status: "OK" | "DIFF";
 }
 
@@ -61,9 +87,14 @@ interface Payable {
   supplier: string;
   due: string;
   dueDate: string;
+  paymentDate?: string;
+  paymentDateIso?: string;
   amount: number;
   status: "PENDING" | "PAID" | "OVERDUE";
+  reconciled?: boolean;
+  reconciledAt?: string;
   category: string;
+  paymentMethod?: string;
   daysLeft: number;
 }
 
@@ -75,6 +106,8 @@ interface Receivable {
   dueDate: string;
   amount: number;
   status: "PENDING" | "RECEIVED" | "OVERDUE";
+  category?: string;
+  paymentMethod?: string;
   daysLeft: number;
 }
 
@@ -148,7 +181,60 @@ export default function FinancePage() {
   const [amount, setAmount] = useState("");
   const [dueDate, setDueDate] = useState(addDaysIso(0).iso);
   const [type, setType] = useState<"INFLOW" | "OUTFLOW" | "PAYABLE" | "RECEIVABLE">("INFLOW");
+  const [txPaymentMethod, setTxPaymentMethod] = useState("PIX");
+  const [recurrenceMode, setRecurrenceMode] = useState<"SINGLE" | "FIXED" | "INSTALLMENTS">("SINGLE");
+  const [recurrenceCount, setRecurrenceCount] = useState("6");
   const [submitting, setSubmitting] = useState(false);
+
+  // Modal de Baixa / Pagamento
+  const [settleModal, setSettleModal] = useState<{
+    ids: string[];
+    title: string;
+    totalAmount: number;
+    status: "PAID" | "RECEIVED";
+    paymentDate: string;
+    paymentMethod: string;
+    interestOrFine: string;
+    discount: string;
+    saving: boolean;
+  } | null>(null);
+
+  // Edit transaction state
+  const [editingTx, setEditingTx] = useState<{
+    id: string;
+    type: "INFLOW" | "OUTFLOW" | "PAYABLE" | "RECEIVABLE";
+    description: string;
+    provider: string;
+    category: string;
+    paymentMethod: string;
+    amount: string;
+    dueDate: string;
+    status: "PENDING" | "PAID" | "RECEIVED" | "OVERDUE";
+  } | null>(null);
+  const [savingEditTx, setSavingEditTx] = useState(false);
+
+  // Edit closing state
+  const [editingClosing, setEditingClosing] = useState<{
+    id: string;
+    operator: string;
+    initialValue: string;
+    expectedValue: string;
+    finalValue: string;
+    status: "OPEN" | "CLOSED";
+  } | null>(null);
+  const [savingClosing, setSavingClosing] = useState(false);
+
+  // Linked sale edit/delete modals
+  const [saleModalData, setSaleModalData] = useState<{
+    mode: "edit" | "delete";
+    sale: SaleAdminRecord;
+    customers: any[];
+    products: any[];
+  } | null>(null);
+  const [selectedCashflowIds, setSelectedCashflowIds] = useState<string[]>([]);
+  const [selectedPayableIds, setSelectedPayableIds] = useState<string[]>([]);
+  const [selectedReceivableIds, setSelectedReceivableIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -156,6 +242,11 @@ export default function FinancePage() {
       if (p === "crediario") setTab("crediario");
     }
     loadFinance();
+    const onUpdated = () => {
+      loadFinance();
+    };
+    window.addEventListener("erp-data-updated", onUpdated);
+    return () => window.removeEventListener("erp-data-updated", onUpdated);
   }, []);
 
   async function loadFinance() {
@@ -206,6 +297,19 @@ export default function FinancePage() {
     setSelectedCrediarioTxIds([]);
   };
 
+  const openQuickExpenseModal = () => {
+    setType("PAYABLE");
+    setCat("Despesas Fixas");
+    setDesc("");
+    setProvider("");
+    setAmount("");
+    setDueDate(addDaysIso(0).iso);
+    setRecurrenceMode("SINGLE");
+    setRecurrenceCount("6");
+    setTxPaymentMethod("PIX");
+    setIsOpen(true);
+  };
+
   const handleAddTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!desc || !amount) return;
@@ -217,6 +321,12 @@ export default function FinancePage() {
       amount: parseFloat(amount),
       dueDate,
       provider: provider.trim() || undefined,
+      paymentMethod: type === "INFLOW" || type === "OUTFLOW" ? txPaymentMethod : undefined,
+      recurrenceMode: type === "PAYABLE" || type === "RECEIVABLE" ? recurrenceMode : "SINGLE",
+      recurrenceCount:
+        (type === "PAYABLE" || type === "RECEIVABLE") && recurrenceMode !== "SINGLE"
+          ? parseInt(recurrenceCount, 10) || 1
+          : 1,
     });
     setSubmitting(false);
 
@@ -224,6 +334,7 @@ export default function FinancePage() {
       setDesc("");
       setProvider("");
       setAmount("");
+      setRecurrenceMode("SINGLE");
       setIsOpen(false);
       await loadFinance();
     } else {
@@ -231,13 +342,208 @@ export default function FinancePage() {
     }
   };
 
-  const markPayablePaid = async (id: string) => {
-    await updateFinanceTransactionStatus({ id, status: "PAID" });
+  const openSettlePayableModal = (p: Payable) => {
+    setSettleModal({
+      ids: [p.id],
+      title: p.desc,
+      totalAmount: p.amount,
+      status: "PAID",
+      paymentDate: addDaysIso(0).iso,
+      paymentMethod: p.paymentMethod || "PIX",
+      interestOrFine: "0",
+      discount: "0",
+      saving: false,
+    });
+  };
+
+  const handleConfirmSettle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settleModal || settleModal.ids.length === 0) return;
+    setSettleModal((prev) => (prev ? { ...prev, saving: true } : null));
+
+    let res: { success: boolean; error?: string };
+    if (settleModal.ids.length === 1) {
+      res = await updateFinanceTransactionStatus({
+        id: settleModal.ids[0],
+        status: settleModal.status,
+        paymentDate: settleModal.paymentDate,
+        paymentMethod: settleModal.paymentMethod,
+        interestOrFine: parseFloat(settleModal.interestOrFine) || 0,
+        discount: parseFloat(settleModal.discount) || 0,
+      });
+    } else {
+      res = await batchSettleFinanceTransactions({
+        ids: settleModal.ids,
+        status: settleModal.status,
+        paymentDate: settleModal.paymentDate,
+        paymentMethod: settleModal.paymentMethod,
+      });
+    }
+
+    if (!res.success) {
+      alert(res.error || "Erro ao confirmar baixa.");
+      setSettleModal((prev) => (prev ? { ...prev, saving: false } : null));
+      return;
+    }
+
+    setSettleModal(null);
+    setSelectedPayableIds([]);
     await loadFinance();
   };
 
   const markReceivableReceived = async (id: string) => {
     await updateFinanceTransactionStatus({ id, status: "RECEIVED" });
+    await loadFinance();
+  };
+
+  const handleReopenTx = async (id: string) => {
+    if (!confirm("Estornar baixa e voltar este título para PENDENTE?")) return;
+    const res = await reopenFinanceTransaction(id);
+    if (!res.success) alert(res.error || "Erro ao reabrir título.");
+    await loadFinance();
+  };
+
+  const handleDeleteTx = async (id: string, label: string) => {
+    if (!confirm(`Excluir definitivamente "${label}"? Essa ação não pode ser desfeita.`)) return;
+    const res = await deleteFinanceTransaction(id);
+    if (!res.success) alert(res.error || "Erro ao excluir lançamento.");
+    await loadFinance();
+  };
+
+  const handleSaveEditTx = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTx) return;
+    setSavingEditTx(true);
+    const res = await updateFinanceTransaction({
+      id: editingTx.id,
+      type: editingTx.type,
+      description: editingTx.description,
+      provider: editingTx.provider,
+      category: editingTx.category,
+      paymentMethod: editingTx.paymentMethod,
+      amount: parseFloat(editingTx.amount),
+      dueDate: editingTx.dueDate,
+      status: editingTx.status,
+    });
+    setSavingEditTx(false);
+    if (!res.success) {
+      alert(res.error || "Erro ao atualizar lançamento.");
+      return;
+    }
+    setEditingTx(null);
+    await loadFinance();
+  };
+
+  const handleSaveClosing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingClosing) return;
+    setSavingClosing(true);
+    const res = await updateCashRegisterClosing({
+      id: editingClosing.id,
+      initialValue: parseFloat(editingClosing.initialValue || "0"),
+      expectedValue: parseFloat(editingClosing.expectedValue || "0"),
+      finalValue: parseFloat(editingClosing.finalValue || "0"),
+      status: editingClosing.status,
+    });
+    setSavingClosing(false);
+    if (!res.success) {
+      alert(res.error || "Erro ao atualizar fechamento.");
+      return;
+    }
+    setEditingClosing(null);
+    await loadFinance();
+  };
+
+  const handleDeleteClosing = async (id: string, op: string) => {
+    if (!confirm(`Excluir fechamento de caixa de "${op}"? As vendas permanecerão no histórico sem vínculo a este caixa.`)) return;
+    const res = await deleteCashRegisterClosing(id);
+    if (!res.success) alert(res.error || "Erro ao excluir fechamento.");
+    await loadFinance();
+  };
+
+  const openLinkedSaleModal = async (saleId: string, mode: "edit" | "delete") => {
+    const res = await getSaleByIdAdmin(saleId);
+    if (!res.success || !res.sale) {
+      alert(res.error || "Venda não encontrada.");
+      return;
+    }
+    setSaleModalData({
+      mode,
+      sale: res.sale,
+      customers: res.customers || [],
+      products: res.products || [],
+    });
+  };
+
+  const handleBulkDeleteCashflow = async () => {
+    if (selectedCashflowIds.length === 0) return;
+    if (!confirm(`Excluir definitivamente ${selectedCashflowIds.length} lançamento(s) marcado(s)? Se houver vendas do PDV marcadas, os itens serão devolvidos ao estoque.`)) return;
+    setBulkBusy(true);
+    let ok = 0;
+    const errs: string[] = [];
+    for (const id of selectedCashflowIds) {
+      if (id.startsWith("sale-")) {
+        const res = await cancelOrDeleteSaleAdmin({
+          saleId: id.replace(/^sale-/, ""),
+          mode: "DELETE",
+          reason: "Exclusão em lote pelo Fluxo de Caixa",
+        });
+        if (res.success) ok++;
+        else errs.push(res.error || id);
+      } else {
+        const res = await deleteFinanceTransaction(id);
+        if (res.success) ok++;
+        else errs.push(res.error || id);
+      }
+    }
+    setBulkBusy(false);
+    setSelectedCashflowIds([]);
+    if (errs.length > 0) alert(`${ok} excluído(s). Avisos/erros:\n${errs.join("\n")}`);
+    await loadFinance();
+  };
+
+  const handleBulkPayables = async (action: "PAID" | "PENDING" | "DELETE") => {
+    if (selectedPayableIds.length === 0) return;
+    if (action === "PAID") {
+      const selected = payables.filter((p) => selectedPayableIds.includes(p.id));
+      const total = selected.reduce((acc, p) => acc + p.amount, 0);
+      setSettleModal({
+        ids: selectedPayableIds,
+        title: `${selectedPayableIds.length} conta(s) selecionada(s)`,
+        totalAmount: total,
+        status: "PAID",
+        paymentDate: addDaysIso(0).iso,
+        paymentMethod: "PIX",
+        interestOrFine: "0",
+        discount: "0",
+        saving: false,
+      });
+      return;
+    }
+    const verb = action === "PENDING" ? "reabrir" : "excluir";
+    if (!confirm(`Confirmar ${verb} ${selectedPayableIds.length} conta(s) a pagar marcada(s)?`)) return;
+    setBulkBusy(true);
+    for (const id of selectedPayableIds) {
+      if (action === "PENDING") await reopenFinanceTransaction(id);
+      else await deleteFinanceTransaction(id);
+    }
+    setBulkBusy(false);
+    setSelectedPayableIds([]);
+    await loadFinance();
+  };
+
+  const handleBulkReceivables = async (action: "RECEIVED" | "PENDING" | "DELETE") => {
+    if (selectedReceivableIds.length === 0) return;
+    const verb = action === "RECEIVED" ? "confirmar recebimento de" : action === "PENDING" ? "reabrir" : "excluir";
+    if (!confirm(`Confirmar ${verb} ${selectedReceivableIds.length} conta(s) a receber marcada(s)?`)) return;
+    setBulkBusy(true);
+    for (const id of selectedReceivableIds) {
+      if (action === "RECEIVED") await updateFinanceTransactionStatus({ id, status: "RECEIVED" });
+      else if (action === "PENDING") await reopenFinanceTransaction(id);
+      else await deleteFinanceTransaction(id);
+    }
+    setBulkBusy(false);
+    setSelectedReceivableIds([]);
     await loadFinance();
   };
 
@@ -284,7 +590,7 @@ export default function FinancePage() {
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
     { key: "cashflow", label: "Fluxo de Caixa", icon: <BarChart2 size={16} /> },
-    { key: "reconciliation", label: "Conciliação Bancária (OFX)", icon: <Landmark size={16} /> },
+    { key: "reconciliation", label: "Conciliação & Mês", icon: <Landmark size={16} /> },
     { key: "closings", label: "Fechamentos PDV", icon: <Receipt size={16} /> },
     { key: "payable", label: `Contas a Pagar (${openPayables.length})`, icon: <TrendingDown size={16} /> },
     { key: "receivable", label: `Contas a Receber (${openReceivables.length})`, icon: <TrendingUp size={16} /> },
@@ -314,6 +620,12 @@ export default function FinancePage() {
             className="bg-gray-50 border border-gray-200 text-gray-700 hover:bg-gray-100 px-4 py-2 rounded-xl font-bold flex items-center gap-2 transition-colors text-sm shadow-sm cursor-pointer"
           >
             <Download size={16} /> Exportar (.CSV)
+          </button>
+          <button
+            onClick={openQuickExpenseModal}
+            className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl font-bold flex items-center gap-2 transition-all shadow-md shadow-amber-500/20 active:scale-95 text-sm cursor-pointer"
+          >
+            <Plus size={16} /> Lançar Despesa / Conta
           </button>
           <button
             onClick={() => setIsOpen(true)}
@@ -516,14 +828,80 @@ export default function FinancePage() {
         {/* ── Tab: Fluxo de Caixa ── */}
         {tab === "cashflow" && (
           <div className="flex-1 flex flex-col min-h-0">
+            {selectedCashflowIds.length > 0 && (
+              <div className="px-6 py-2.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <span className="font-black text-blue-900">
+                  {selectedCashflowIds.length} movimentação(ões) marcada(s)
+                </span>
+                <div className="flex items-center gap-2">
+                  {selectedCashflowIds.length === 1 && (() => {
+                    const row = transactions.find((t) => t.id === selectedCashflowIds[0]);
+                    if (!row) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (row.isSale && row.saleId) {
+                            openLinkedSaleModal(row.saleId, "edit");
+                          } else {
+                            setEditingTx({
+                              id: row.id,
+                              type: row.rawType || (row.amount < 0 ? "OUTFLOW" : "INFLOW"),
+                              description: row.desc,
+                              provider: row.provider || "",
+                              category: row.cat || "Outros",
+                              paymentMethod: row.method || "",
+                              amount: Math.abs(row.amount).toFixed(2),
+                              dueDate: row.dueDateIso || addDaysIso(0).iso,
+                              status: (row.rawStatus as any) || row.status || "PAID",
+                            });
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil size={12} /> Editar Marcada
+                      </button>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={handleBulkDeleteCashflow}
+                    className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 size={12} /> Excluir Marcadas ({selectedCashflowIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCashflowIds([])}
+                    className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 font-bold cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex-1 overflow-auto min-h-0">
               <table className="w-full text-sm text-left">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 sticky top-0">
                   <tr>
-                    {["Data", "Descrição", "Categoria", "Status", "Valor"].map((h) => (
+                    <th className="px-4 py-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={
+                          transactions.length > 0 &&
+                          transactions.every((t) => selectedCashflowIds.includes(t.id))
+                        }
+                        onChange={(e) =>
+                          setSelectedCashflowIds(e.target.checked ? transactions.map((t) => t.id) : [])
+                        }
+                        className="rounded text-blue-600 cursor-pointer"
+                      />
+                    </th>
+                    {["Data", "Descrição", "Categoria", "Status", "Valor", "Ações"].map((h) => (
                       <th
                         key={h}
-                        className="px-6 py-3 font-bold uppercase tracking-wider text-[11px] text-right last:text-right first:text-left"
+                        className="px-6 py-3 font-bold uppercase tracking-wider text-[11px] text-right first:text-left"
                       >
                         {h}
                       </th>
@@ -533,19 +911,33 @@ export default function FinancePage() {
                 <tbody className="divide-y divide-gray-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={5} className="px-6 py-12 text-center text-gray-400 font-bold">
+                      <td colSpan={7} className="px-6 py-12 text-center text-gray-400 font-bold">
                         Carregando movimentações financeiras...
                       </td>
                     </tr>
                   ) : transactions.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-6 py-12 text-center text-gray-400">
+                      <td colSpan={7} className="px-6 py-12 text-center text-gray-400">
                         Nenhuma movimentação registrada.
                       </td>
                     </tr>
                   ) : (
-                    transactions.map((t) => (
-                      <tr key={t.id} className="hover:bg-blue-50/40 transition-colors">
+                    transactions.map((t) => {
+                      const isChecked = selectedCashflowIds.includes(t.id);
+                      return (
+                      <tr key={t.id} className={`hover:bg-blue-50/40 transition-colors ${isChecked ? "bg-blue-50/60" : ""}`}>
+                        <td className="px-4 py-3.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setSelectedCashflowIds((prev) =>
+                                e.target.checked ? [...prev, t.id] : prev.filter((id) => id !== t.id)
+                              )
+                            }
+                            className="rounded text-blue-600 cursor-pointer"
+                          />
+                        </td>
                         <td className="px-6 py-3.5 text-gray-500 font-mono text-xs">{t.date}</td>
                         <td className="px-6 py-3.5 font-bold text-gray-900">{t.desc}</td>
                         <td className="px-6 py-3.5 text-right">
@@ -563,8 +955,64 @@ export default function FinancePage() {
                         >
                           {t.amount < 0 ? "- " : "+ "}R$ {fmt(Math.abs(t.amount))}
                         </td>
+                        <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {t.isSale && t.saleId ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openLinkedSaleModal(t.saleId!, "edit")}
+                                  className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Editar venda vinculada"
+                                >
+                                  <Pencil size={11} /> Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openLinkedSaleModal(t.saleId!, "delete")}
+                                  className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Cancelar / Excluir venda"
+                                >
+                                  <Trash2 size={11} /> Excluir
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingTx({
+                                      id: t.id,
+                                      type: t.rawType || (t.amount < 0 ? "OUTFLOW" : "INFLOW"),
+                                      description: t.desc,
+                                      provider: t.provider || "",
+                                      category: t.cat || "Outros",
+                                      paymentMethod: t.method || "",
+                                      amount: Math.abs(t.amount).toFixed(2),
+                                      dueDate: t.dueDateIso || addDaysIso(0).iso,
+                                      status: (t.rawStatus as any) || t.status || "PAID",
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Editar lançamento"
+                                >
+                                  <Pencil size={11} /> Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTx(t.id, t.desc)}
+                                  className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Excluir lançamento"
+                                >
+                                  <Trash2 size={11} /> Excluir
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>
@@ -572,11 +1020,13 @@ export default function FinancePage() {
           </div>
         )}
 
-        {/* ── Tab: Conciliação Bancária ── */}
+        {/* ── Tab: Conciliação Bancária & Conferência Mensal ── */}
         {tab === "reconciliation" && (
-          <div className="p-5 flex-1 overflow-auto min-h-0 bg-gray-50/40">
-            <BankReconciliationView />
-          </div>
+          <RealReconciliationPanel
+            transactions={transactions}
+            payables={payables}
+            onRefresh={loadFinance}
+          />
         )}
 
         {/* ── Tab: Fechamentos ── */}
@@ -598,6 +1048,7 @@ export default function FinancePage() {
                     "Esperado",
                     "Contado",
                     "Status",
+                    "Ações",
                   ].map((h) => (
                     <th key={h} className="px-4 py-3 font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">
                       {h}
@@ -608,7 +1059,7 @@ export default function FinancePage() {
               <tbody className="divide-y divide-gray-100">
                 {closings.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-6 py-12 text-center text-gray-400">
+                    <td colSpan={13} className="px-6 py-12 text-center text-gray-400">
                       Nenhum fechamento de caixa registrado ainda.
                     </td>
                   </tr>
@@ -634,6 +1085,35 @@ export default function FinancePage() {
                           {c.status === "DIFF" && (
                             <span className="text-red-600 text-xs font-mono">({fmt(c.counted - c.expected)})</span>
                           )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingClosing({
+                                id: c.id,
+                                operator: c.operator,
+                                initialValue: String(c.initialValue ?? 0),
+                                expectedValue: String(c.expected),
+                                finalValue: String(c.counted),
+                                status: c.rawStatus || "CLOSED",
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                            title="Editar fechamento"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteClosing(c.id, c.operator)}
+                            className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                            title="Excluir fechamento"
+                          >
+                            <Trash2 size={12} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -670,11 +1150,56 @@ export default function FinancePage() {
                   type="button"
                   onClick={() => {
                     setPayableStart("");
+                    setPayableEnd(addDaysIso(-1).iso);
+                  }}
+                  className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer"
+                >
+                  Vencidas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const t = addDaysIso(0).iso;
+                    setPayableStart(t);
+                    setPayableEnd(t);
+                  }}
+                  className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                >
+                  Hoje
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayableStart(addDaysIso(0).iso);
+                    setPayableEnd(addDaysIso(6).iso);
+                  }}
+                  className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                >
+                  Esta Semana
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const y = now.getFullYear();
+                    const m = String(now.getMonth() + 1).padStart(2, "0");
+                    const lastDay = new Date(y, now.getMonth() + 1, 0).getDate();
+                    setPayableStart(`${y}-${m}-01`);
+                    setPayableEnd(`${y}-${m}-${String(lastDay).padStart(2, "0")}`);
+                  }}
+                  className="text-xs font-bold px-2.5 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 cursor-pointer"
+                >
+                  Este Mês
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayableStart("");
                     setPayableEnd("");
                   }}
                   className="text-xs font-bold px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 cursor-pointer"
                 >
-                  Limpar Filtro (Todos)
+                  Todas
                 </button>
               </div>
               <span className="text-xs font-bold text-gray-500">
@@ -682,10 +1207,66 @@ export default function FinancePage() {
                 <strong className="text-red-600 font-mono">R$ {fmt(displayedPayableAmount)}</strong>
               </span>
             </div>
+            {selectedPayableIds.length > 0 && (
+              <div className="px-6 py-2.5 bg-red-50/70 border-b border-red-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <span className="font-black text-red-900">{selectedPayableIds.length} conta(s) marcada(s)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkPayables("PAID")}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <CheckCircle2 size={12} /> Baixar Marcadas
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkPayables("PENDING")}
+                    className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw size={12} /> Reabrir Marcadas
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkPayables("DELETE")}
+                    className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 size={12} /> Excluir Marcadas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPayableIds([])}
+                    className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 font-bold cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex-1 overflow-auto min-h-0">
               <table className="w-full text-sm text-left">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 sticky top-0">
                   <tr>
+                    <th className="px-4 py-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={(() => {
+                          const vis = payables.filter(
+                            (p) => (!payableStart || p.dueDate >= payableStart) && (!payableEnd || p.dueDate <= payableEnd)
+                          );
+                          return vis.length > 0 && vis.every((p) => selectedPayableIds.includes(p.id));
+                        })()}
+                        onChange={(e) => {
+                          const vis = payables.filter(
+                            (p) => (!payableStart || p.dueDate >= payableStart) && (!payableEnd || p.dueDate <= payableEnd)
+                          );
+                          setSelectedPayableIds(e.target.checked ? vis.map((p) => p.id) : []);
+                        }}
+                        className="rounded text-blue-600 cursor-pointer"
+                      />
+                    </th>
                     {[
                       "Descrição",
                       "Fornecedor",
@@ -709,8 +1290,22 @@ export default function FinancePage() {
                       const beforeEnd = !payableEnd || p.dueDate <= payableEnd;
                       return afterStart && beforeEnd;
                     })
-                    .map((p) => (
-                      <tr key={p.id} className="hover:bg-blue-50/40 transition-colors">
+                    .map((p) => {
+                      const isChecked = selectedPayableIds.includes(p.id);
+                      return (
+                      <tr key={p.id} className={`hover:bg-blue-50/40 transition-colors ${isChecked ? "bg-blue-50/60" : ""}`}>
+                        <td className="px-4 py-3.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setSelectedPayableIds((prev) =>
+                                e.target.checked ? [...prev, p.id] : prev.filter((id) => id !== p.id)
+                              )
+                            }
+                            className="rounded text-blue-600 cursor-pointer"
+                          />
+                        </td>
                         <td className="px-6 py-3.5 font-bold text-gray-900">{p.desc}</td>
                         <td className="px-6 py-3.5 text-gray-500">{p.supplier}</td>
                         <td className="px-6 py-3.5">
@@ -747,23 +1342,80 @@ export default function FinancePage() {
                           )}
                         </td>
                         <td className="px-6 py-3.5">
-                          <StatusBadge status={p.status} />
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={p.status} />
+                            {p.status === "PAID" && p.paymentMethod && (
+                              <span className="text-[10px] font-bold text-gray-500 uppercase">
+                                via {p.paymentMethod}
+                              </span>
+                            )}
+                            {p.status === "PAID" && (
+                              <span
+                                className={`text-[10px] font-bold ${
+                                  p.reconciled ? "text-emerald-700" : "text-amber-700"
+                                }`}
+                              >
+                                {p.reconciled ? "Conciliado ✅" : "Aguard. Conciliação"}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-6 py-3.5 font-black font-mono text-red-600 text-base">
                           R$ {fmt(p.amount)}
                         </td>
-                        <td className="px-6 py-3.5">
-                          {p.status !== "PAID" && (
+                        <td className="px-6 py-3.5 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {p.status !== "PAID" ? (
+                              <button
+                                type="button"
+                                onClick={() => openSettlePayableModal(p)}
+                                className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-colors flex items-center gap-1 cursor-pointer"
+                              >
+                                <CheckCircle2 size={12} /> Baixar
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleReopenTx(p.id)}
+                                className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 transition-colors flex items-center gap-1 cursor-pointer"
+                                title="Estornar pagamento"
+                              >
+                                <RotateCcw size={12} /> Reabrir
+                              </button>
+                            )}
                             <button
-                              onClick={() => markPayablePaid(p.id)}
-                              className="text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-colors flex items-center gap-1 cursor-pointer"
+                              type="button"
+                              onClick={() =>
+                                setEditingTx({
+                                  id: p.id,
+                                  type: "PAYABLE",
+                                  description: p.desc,
+                                  provider: p.supplier || "",
+                                  category: p.category || "Fornecedores",
+                                  paymentMethod: p.paymentMethod || "",
+                                  amount: p.amount.toFixed(2),
+                                  dueDate: p.dueDate,
+                                  status: p.status,
+                                })
+                              }
+                              className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                              title="Editar conta a pagar"
                             >
-                              <CheckCircle2 size={12} /> Dar Baixa (Pago)
+                              <Pencil size={12} />
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTx(p.id, p.desc)}
+                              className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                              title="Excluir conta a pagar"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                 </tbody>
               </table>
             </div>
@@ -808,10 +1460,66 @@ export default function FinancePage() {
                 <strong className="text-blue-600 font-mono">R$ {fmt(displayedReceivableAmount)}</strong>
               </span>
             </div>
+            {selectedReceivableIds.length > 0 && (
+              <div className="px-6 py-2.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <span className="font-black text-blue-900">{selectedReceivableIds.length} conta(s) marcada(s)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkReceivables("RECEIVED")}
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <CheckCircle2 size={12} /> Receber Marcadas
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkReceivables("PENDING")}
+                    className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw size={12} /> Reabrir Marcadas
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkReceivables("DELETE")}
+                    className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 size={12} /> Excluir Marcadas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReceivableIds([])}
+                    className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 font-bold cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex-1 overflow-auto min-h-0">
               <table className="w-full text-sm text-left">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 sticky top-0">
                   <tr>
+                    <th className="px-4 py-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={(() => {
+                          const vis = receivables.filter(
+                            (r) => (!receivableStart || r.dueDate >= receivableStart) && (!receivableEnd || r.dueDate <= receivableEnd)
+                          );
+                          return vis.length > 0 && vis.every((r) => selectedReceivableIds.includes(r.id));
+                        })()}
+                        onChange={(e) => {
+                          const vis = receivables.filter(
+                            (r) => (!receivableStart || r.dueDate >= receivableStart) && (!receivableEnd || r.dueDate <= receivableEnd)
+                          );
+                          setSelectedReceivableIds(e.target.checked ? vis.map((r) => r.id) : []);
+                        }}
+                        className="rounded text-blue-600 cursor-pointer"
+                      />
+                    </th>
                     {[
                       "Descrição",
                       "Cliente / Adquirente",
@@ -834,8 +1542,22 @@ export default function FinancePage() {
                       const beforeEnd = !receivableEnd || r.dueDate <= receivableEnd;
                       return afterStart && beforeEnd;
                     })
-                    .map((r) => (
-                      <tr key={r.id} className="hover:bg-blue-50/40 transition-colors">
+                    .map((r) => {
+                      const isChecked = selectedReceivableIds.includes(r.id);
+                      return (
+                      <tr key={r.id} className={`hover:bg-blue-50/40 transition-colors ${isChecked ? "bg-blue-50/60" : ""}`}>
+                        <td className="px-4 py-3.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setSelectedReceivableIds((prev) =>
+                                e.target.checked ? [...prev, r.id] : prev.filter((id) => id !== r.id)
+                              )
+                            }
+                            className="rounded text-blue-600 cursor-pointer"
+                          />
+                        </td>
                         <td className="px-6 py-3.5 font-bold text-gray-900">{r.desc}</td>
                         <td className="px-6 py-3.5 text-gray-500">{r.customer}</td>
                         <td className="px-6 py-3.5 font-mono text-gray-500 text-xs">{r.due}</td>
@@ -862,18 +1584,59 @@ export default function FinancePage() {
                         <td className="px-6 py-3.5 font-black font-mono text-blue-600 text-base">
                           R$ {fmt(r.amount)}
                         </td>
-                        <td className="px-6 py-3.5">
-                          {r.status !== "RECEIVED" && (
+                        <td className="px-6 py-3.5 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {r.status !== "RECEIVED" ? (
+                              <button
+                                type="button"
+                                onClick={() => markReceivableReceived(r.id)}
+                                className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 transition-colors flex items-center gap-1 cursor-pointer"
+                              >
+                                <CheckCircle2 size={12} /> Receber
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleReopenTx(r.id)}
+                                className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 transition-colors flex items-center gap-1 cursor-pointer"
+                                title="Estornar recebimento"
+                              >
+                                <RotateCcw size={12} /> Reabrir
+                              </button>
+                            )}
                             <button
-                              onClick={() => markReceivableReceived(r.id)}
-                              className="text-xs font-bold px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 transition-colors flex items-center gap-1 cursor-pointer"
+                              type="button"
+                              onClick={() =>
+                                setEditingTx({
+                                  id: r.id,
+                                  type: "RECEIVABLE",
+                                  description: r.desc,
+                                  provider: r.customer || "",
+                                  category: r.category || "Vendas",
+                                  paymentMethod: r.paymentMethod || "",
+                                  amount: r.amount.toFixed(2),
+                                  dueDate: r.dueDate,
+                                  status: r.status,
+                                })
+                              }
+                              className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                              title="Editar conta a receber"
                             >
-                              <CheckCircle2 size={12} /> Confirmar Recebimento
+                              <Pencil size={12} />
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTx(r.id, r.desc)}
+                              className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                              title="Excluir conta a receber"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                 </tbody>
               </table>
             </div>
@@ -1031,11 +1794,53 @@ export default function FinancePage() {
                             </div>
                           </div>
                         </label>
-                        <div className="text-right shrink-0">
-                          <div className="font-mono font-black text-sm text-gray-900">
-                            R$ {fmt(entry.amount)}
+                        <div className="text-right shrink-0 flex items-center gap-2">
+                          <div>
+                            <div className="font-mono font-black text-sm text-gray-900">
+                              R$ {fmt(entry.amount)}
+                            </div>
+                            <StatusBadge status={entry.status} />
                           </div>
-                          <StatusBadge status={entry.status} />
+                          <div className="flex flex-col gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (entry.saleId) {
+                                  openLinkedSaleModal(entry.saleId, "edit");
+                                } else {
+                                  setEditingTx({
+                                    id: entry.transactionId,
+                                    type: "RECEIVABLE",
+                                    description: entry.description,
+                                    provider: activeCrediarioEmp.name,
+                                    category: "Crediário Funcionários",
+                                    paymentMethod: entry.paymentMethod || "CREDIARIO",
+                                    amount: Number(entry.amount).toFixed(2),
+                                    dueDate: String(entry.dueDate).slice(0, 10),
+                                    status: entry.status,
+                                  });
+                                }
+                              }}
+                              className="p-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                              title={entry.saleId ? "Editar venda completa (itens / pagamento / valor)" : "Editar compra no crediário"}
+                            >
+                              <Pencil size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (entry.saleId) {
+                                  openLinkedSaleModal(entry.saleId, "delete");
+                                } else {
+                                  handleDeleteTx(entry.transactionId, entry.description);
+                                }
+                              }}
+                              className="p-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                              title={entry.saleId ? "Cancelar / Excluir venda e estornar do crediário" : "Excluir lançamento do crediário"}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1080,20 +1885,55 @@ export default function FinancePage() {
                     ))}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={settlingCrediario}
-                  onClick={handleSettleCrediario}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider shadow-md cursor-pointer"
-                >
-                  {settlingCrediario
-                    ? "Registrando quitação..."
-                    : `Quitar R$ ${fmt(
-                        (activeCrediarioEmp.entries || [])
-                          .filter((e: any) => selectedCrediarioTxIds.includes(e.transactionId))
-                          .reduce((a: number, b: any) => a + b.amount, 0)
-                      )} agora`}
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={settlingCrediario}
+                    onClick={handleSettleCrediario}
+                    className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider shadow-md cursor-pointer"
+                  >
+                    {settlingCrediario
+                      ? "Registrando quitação..."
+                      : `Quitar R$ ${fmt(
+                          (activeCrediarioEmp.entries || [])
+                            .filter((e: any) => selectedCrediarioTxIds.includes(e.transactionId))
+                            .reduce((a: number, b: any) => a + b.amount, 0)
+                        )} agora`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settlingCrediario}
+                    onClick={async () => {
+                      const entries = (activeCrediarioEmp.entries || []).filter((e: any) =>
+                        selectedCrediarioTxIds.includes(e.transactionId)
+                      );
+                      if (!confirm(`Excluir/Estornar ${entries.length} compra(s) marcada(s) no crediário (e vendas vinculadas com reposição de estoque)?`)) return;
+                      setSettlingCrediario(true);
+                      const errs: string[] = [];
+                      for (const en of entries) {
+                        if (en.saleId) {
+                          const r = await cancelOrDeleteSaleAdmin({
+                            saleId: en.saleId,
+                            mode: "DELETE",
+                            reason: "Exclusão de crediário duplicado/errado",
+                          });
+                          if (!r.success) errs.push(r.error || en.description);
+                        } else {
+                          const r = await deleteFinanceTransaction(en.transactionId);
+                          if (!r.success) errs.push(r.error || en.description);
+                        }
+                      }
+                      setSettlingCrediario(false);
+                      setSelectedCrediarioTxIds([]);
+                      if (errs.length > 0) alert(`Avisos:\n${errs.join("\n")}`);
+                      await loadFinance();
+                    }}
+                    className="px-4 py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider shadow-md cursor-pointer inline-flex items-center gap-1.5"
+                    title="Apagar compras marcadas (devolvendo estoque e abatendo dívida)"
+                  >
+                    <Trash2 size={14} /> Excluir Marcadas
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1142,6 +1982,35 @@ export default function FinancePage() {
                   ))}
                 </div>
               </div>
+              {(type === "PAYABLE" || type === "OUTFLOW") && (
+                <div>
+                  <span className="block text-[10px] font-bold text-gray-500 uppercase mb-1.5">
+                    Atalhos Rápidos
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: "Internet", cat: "Internet & Telefone", desc: "Conta de Internet" },
+                      { label: "Salário", cat: "Salários & Pessoal", desc: "Salário / Folha" },
+                      { label: "Energia", cat: "Energia & Água", desc: "Conta de Energia Elétrica" },
+                      { label: "Água", cat: "Energia & Água", desc: "Conta de Água" },
+                      { label: "Aluguel", cat: "Aluguel", desc: "Aluguel do Ponto" },
+                      { label: "Contabilidade", cat: "Despesas Fixas", desc: "Honorários Contabilidade" },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setDesc(preset.desc);
+                          setCat(preset.cat);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition-colors cursor-pointer"
+                      >
+                        + {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Descrição</label>
                 <input
@@ -1149,14 +2018,14 @@ export default function FinancePage() {
                   value={desc}
                   onChange={(e) => setDesc(e.target.value)}
                   className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-xs font-medium"
-                  placeholder="Ex: Compra de insumos para doces, Conta de Energia..."
+                  placeholder="Ex: Conta de Internet, Salário Colaborador, Energia..."
                   required
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
-                    Fornecedor / Cliente
+                    Fornecedor / Colaborador
                   </label>
                   <input
                     type="text"
@@ -1187,17 +2056,31 @@ export default function FinancePage() {
                     onChange={(e) => setCat(e.target.value)}
                     className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-3 py-2.5 rounded-xl outline-none text-xs font-medium"
                   >
-                    {["Vendas", "Despesas Fixas", "Fornecedores", "Pessoal", "Utilidades", "Aluguel", "Cartões", "Outros"].map(
-                      (c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      )
-                    )}
+                    {[
+                      "Despesas Fixas",
+                      "Internet & Telefone",
+                      "Salários & Pessoal",
+                      "Energia & Água",
+                      "Aluguel",
+                      "Impostos & Taxas",
+                      "Manutenção",
+                      "Fornecedores",
+                      "Vendas",
+                      "Cartões",
+                      "Outras Despesas",
+                    ].map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Valor (R$)</label>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
+                    {recurrenceMode === "INSTALLMENTS" && (type === "PAYABLE" || type === "RECEIVABLE")
+                      ? "Valor Total (R$)"
+                      : "Valor (R$)"}
+                  </label>
                   <input
                     type="number"
                     step="0.01"
@@ -1210,6 +2093,76 @@ export default function FinancePage() {
                   />
                 </div>
               </div>
+              {(type === "PAYABLE" || type === "RECEIVABLE") ? (
+                <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 space-y-2.5">
+                  <label className="block text-[11px] font-bold text-gray-700 uppercase">
+                    Frequência do Lançamento
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { key: "SINGLE", label: "Conta Única" },
+                      { key: "FIXED", label: "Fixa Mensal" },
+                      { key: "INSTALLMENTS", label: "Parcelada" },
+                    ].map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        onClick={() => setRecurrenceMode(m.key as any)}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                          recurrenceMode === m.key
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-white text-gray-600 border-gray-200 hover:border-gray-300"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  {recurrenceMode !== "SINGLE" && (
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                      <span className="text-xs font-semibold text-gray-600">
+                        {recurrenceMode === "FIXED" ? "Gerar quantos meses?" : "Número de parcelas:"}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={2}
+                          max={24}
+                          value={recurrenceCount}
+                          onChange={(e) => setRecurrenceCount(e.target.value)}
+                          className="w-16 bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs font-mono font-bold text-center"
+                        />
+                        <span className="text-[11px] text-gray-500 font-medium">
+                          {amount && parseFloat(amount) > 0
+                            ? recurrenceMode === "FIXED"
+                              ? `${recurrenceCount || 2}x de R$ ${fmt(parseFloat(amount))}`
+                              : `${recurrenceCount || 2}x de R$ ${fmt(
+                                  parseFloat(amount) / Math.max(2, parseInt(recurrenceCount || "2", 10))
+                                )}`
+                            : "meses"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
+                    Forma de Pagamento / Origem
+                  </label>
+                  <select
+                    value={txPaymentMethod}
+                    onChange={(e) => setTxPaymentMethod(e.target.value)}
+                    className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-3 py-2.5 rounded-xl outline-none text-xs font-bold"
+                  >
+                    <option value="PIX">PIX</option>
+                    <option value="Dinheiro (Caixa)">Dinheiro (Caixa)</option>
+                    <option value="Transferência / Banco">Transferência / Banco</option>
+                    <option value="Boleto / Débito">Boleto / Débito em Conta</option>
+                    <option value="Cartão">Cartão</option>
+                  </select>
+                </div>
+              )}
               <div className="pt-4 border-t border-gray-100 flex gap-3">
                 <button
                   type="button"
@@ -1229,6 +2182,340 @@ export default function FinancePage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* ── Settle / Baixa Modal ── */}
+      {settleModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-emerald-50">
+              <h3 className="text-base font-black text-emerald-950 flex items-center gap-2">
+                <CheckCircle2 size={18} className="text-emerald-600" /> Confirmar Baixa de Pagamento
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSettleModal(null)}
+                className="p-1 rounded-lg hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmSettle} className="p-5 space-y-4 text-xs">
+              <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3">
+                <span className="text-[10px] font-bold uppercase text-gray-400 block">Conta(s)</span>
+                <p className="font-bold text-gray-900 text-sm mt-0.5">{settleModal.title}</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Valor Original:{" "}
+                  <strong className="font-mono text-gray-900">R$ {fmt(settleModal.totalAmount)}</strong>
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Data do Pagamento</label>
+                  <input
+                    type="date"
+                    required
+                    value={settleModal.paymentDate}
+                    onChange={(e) => setSettleModal({ ...settleModal, paymentDate: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Forma / Origem</label>
+                  <select
+                    value={settleModal.paymentMethod}
+                    onChange={(e) => setSettleModal({ ...settleModal, paymentMethod: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="PIX">PIX</option>
+                    <option value="Dinheiro (Caixa)">Dinheiro (Caixa)</option>
+                    <option value="Transferência / Banco">Transferência / Banco</option>
+                    <option value="Boleto / Débito">Boleto / Débito em Conta</option>
+                    <option value="Cartão">Cartão Corporativo</option>
+                  </select>
+                </div>
+              </div>
+              {settleModal.ids.length === 1 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-gray-600 uppercase mb-1">Juros / Multa (R$)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={settleModal.interestOrFine}
+                      onChange={(e) => setSettleModal({ ...settleModal, interestOrFine: e.target.value })}
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold text-right"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-gray-600 uppercase mb-1">Desconto (R$)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={settleModal.discount}
+                      onChange={(e) => setSettleModal({ ...settleModal, discount: e.target.value })}
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold text-right"
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex items-center justify-between">
+                <span className="font-bold text-emerald-900">Valor Final Pago:</span>
+                <span className="text-lg font-black font-mono text-emerald-700">
+                  R${" "}
+                  {fmt(
+                    Math.max(
+                      0.01,
+                      settleModal.totalAmount +
+                        (settleModal.ids.length === 1 ? parseFloat(settleModal.interestOrFine) || 0 : 0) -
+                        (settleModal.ids.length === 1 ? parseFloat(settleModal.discount) || 0 : 0)
+                    )
+                  )}
+                </span>
+              </div>
+              <div className="pt-2 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSettleModal(null)}
+                  className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={settleModal.saving}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl shadow-md shadow-emerald-500/20 cursor-pointer disabled:opacity-50"
+                >
+                  {settleModal.saving ? "Baixando..." : "Confirmar Baixa"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Edit Transaction Modal ── */}
+      {editingTx && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                <Pencil size={17} className="text-blue-600" /> Editar Lançamento Financeiro
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingTx(null)}
+                className="p-1 rounded-lg hover:bg-gray-200 text-gray-400 hover:text-gray-700 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditTx} className="p-5 space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Tipo</label>
+                  <select
+                    value={editingTx.type}
+                    onChange={(e) => setEditingTx({ ...editingTx, type: e.target.value as any })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="INFLOW">Entrada Caixa</option>
+                    <option value="OUTFLOW">Saída Caixa</option>
+                    <option value="PAYABLE">Conta a Pagar</option>
+                    <option value="RECEIVABLE">Conta a Receber</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Status</label>
+                  <select
+                    value={editingTx.status}
+                    onChange={(e) => setEditingTx({ ...editingTx, status: e.target.value as any })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="PENDING">Pendente</option>
+                    <option value="PAID">Pago</option>
+                    <option value="RECEIVED">Recebido</option>
+                    <option value="OVERDUE">Vencido</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-gray-600 uppercase mb-1">Descrição</label>
+                <input
+                  type="text"
+                  required
+                  value={editingTx.description}
+                  onChange={(e) => setEditingTx({ ...editingTx, description: e.target.value })}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-medium"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Fornecedor / Cliente</label>
+                  <input
+                    type="text"
+                    value={editingTx.provider}
+                    onChange={(e) => setEditingTx({ ...editingTx, provider: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-medium"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Data / Vencimento</label>
+                  <input
+                    type="date"
+                    required
+                    value={editingTx.dueDate}
+                    onChange={(e) => setEditingTx({ ...editingTx, dueDate: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Categoria</label>
+                  <input
+                    type="text"
+                    value={editingTx.category}
+                    onChange={(e) => setEditingTx({ ...editingTx, category: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-medium"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Valor (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={editingTx.amount}
+                    onChange={(e) => setEditingTx({ ...editingTx, amount: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold text-right"
+                  />
+                </div>
+              </div>
+              <div className="pt-3 border-t border-gray-100 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingTx(null)}
+                  className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEditTx}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {savingEditTx ? "Salvando..." : "Salvar Alterações"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Edit Cash Register Closing Modal ── */}
+      {editingClosing && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <h3 className="text-base font-black text-gray-900">
+                Editar Fechamento — {editingClosing.operator}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingClosing(null)}
+                className="p-1 rounded-lg hover:bg-gray-200 text-gray-400 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveClosing} className="p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Abertura (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={editingClosing.initialValue}
+                    onChange={(e) => setEditingClosing({ ...editingClosing, initialValue: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Status Caixa</label>
+                  <select
+                    value={editingClosing.status}
+                    onChange={(e) => setEditingClosing({ ...editingClosing, status: e.target.value as any })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="OPEN">Aberto</option>
+                    <option value="CLOSED">Fechado</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Esperado (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={editingClosing.expectedValue}
+                    onChange={(e) => setEditingClosing({ ...editingClosing, expectedValue: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Contado (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={editingClosing.finalValue}
+                    onChange={(e) => setEditingClosing({ ...editingClosing, finalValue: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+              </div>
+              <div className="pt-3 border-t border-gray-100 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingClosing(null)}
+                  className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingClosing}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {savingClosing ? "Salvando..." : "Salvar Fechamento"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {saleModalData?.mode === "edit" && (
+        <SaleEditModal
+          sale={saleModalData.sale}
+          customers={saleModalData.customers}
+          products={saleModalData.products}
+          onClose={() => setSaleModalData(null)}
+          onSaved={loadFinance}
+        />
+      )}
+
+      {saleModalData?.mode === "delete" && (
+        <SaleDeleteCancelModal
+          sale={saleModalData.sale}
+          initialMode="DELETE"
+          onClose={() => setSaleModalData(null)}
+          onDone={loadFinance}
+        />
       )}
     </div>
   );
