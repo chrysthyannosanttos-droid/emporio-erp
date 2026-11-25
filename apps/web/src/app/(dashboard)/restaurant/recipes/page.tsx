@@ -361,11 +361,11 @@ export default function RestaurantRecipesPage() {
   const avgCmv =
     recipes.length > 0
       ? (
-          recipes.reduce((sum, r) => {
-            const c = calcRecipeCost(r.items) / (r.yieldAmount || 1);
-            return sum + (r.salePrice > 0 ? (c / r.salePrice) * 100 : 0);
-          }, 0) / recipes.length
-        ).toFixed(1)
+        recipes.reduce((sum, r) => {
+          const c = calcRecipeCost(r.items) / (r.yieldAmount || 1);
+          return sum + (r.salePrice > 0 ? (c / r.salePrice) * 100 : 0);
+        }, 0) / recipes.length
+      ).toFixed(1)
       : "0.0";
 
   const filteredMaterials = materials.filter((m) => {
@@ -481,9 +481,8 @@ export default function RestaurantRecipesPage() {
             Itens em Estoque Baixo
           </span>
           <div
-            className={`text-xl font-black font-mono mt-0.5 flex items-center gap-2 ${
-              lowStockMaterials.length > 0 ? "text-amber-600" : "text-slate-500"
-            }`}
+            className={`text-xl font-black font-mono mt-0.5 flex items-center gap-2 ${lowStockMaterials.length > 0 ? "text-amber-600" : "text-slate-500"
+              }`}
           >
             <AlertTriangle
               size={18}
@@ -499,11 +498,10 @@ export default function RestaurantRecipesPage() {
         <button
           type="button"
           onClick={() => setActiveTab("recipes")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-            activeTab === "recipes"
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === "recipes"
               ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
               : "text-slate-500 hover:text-gray-900 hover:bg-indigo-500/10"
-          }`}
+            }`}
         >
           <Utensils size={15} />
           <span>Fichas Técnicas &amp; Pratos ({recipes.length})</span>
@@ -512,11 +510,10 @@ export default function RestaurantRecipesPage() {
         <button
           type="button"
           onClick={() => setActiveTab("materials")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-            activeTab === "materials"
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === "materials"
               ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
               : "text-slate-500 hover:text-gray-900 hover:bg-indigo-500/10"
-          }`}
+            }`}
         >
           <Package size={15} />
           <span>Catálogo de Insumos &amp; Embalagens ({materials.length})</span>
@@ -549,11 +546,10 @@ export default function RestaurantRecipesPage() {
                     key={cat}
                     type="button"
                     onClick={() => setCategoryFilter(cat)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all shrink-0 ${
-                      categoryFilter === cat
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all shrink-0 ${categoryFilter === cat
                         ? "bg-indigo-600 text-white shadow-sm"
                         : "bg-[#e8f0fc] text-slate-500 hover:text-gray-900 border border-[#c4d5ee]"
-                    }`}
+                      }`}
                   >
                     {cat}
                   </button>
@@ -584,11 +580,10 @@ export default function RestaurantRecipesPage() {
                       <div
                         key={r.id}
                         onClick={() => setSelectedRecipeId(r.id)}
-                        className={`p-3.5 rounded-2xl border transition-all cursor-pointer relative group ${
-                          isSelected
+                        className={`p-3.5 rounded-2xl border transition-all cursor-pointer relative group ${isSelected
                             ? "bg-indigo-600/15 border-indigo-500/50 shadow-sm"
                             : "bg-[#e8f0fc] border-[#c4d5ee] hover:border-indigo-300"
-                        }`}
+                          }`}
                       >
                         <div className="flex justify-between items-start gap-2 mb-1.5">
                           <div>
@@ -601,11 +596,10 @@ export default function RestaurantRecipesPage() {
                             </span>
                           </div>
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md border font-mono ${
-                              cmv <= 35
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md border font-mono ${cmv <= 35
                                 ? "bg-emerald-500/15 text-emerald-700 border-emerald-500/30"
                                 : "bg-amber-500/15 text-amber-700 border-amber-500/30"
-                            }`}
+                              }`}
                           >
                             CMV {cmv.toFixed(1)}%
                           </span>
@@ -709,11 +703,10 @@ export default function RestaurantRecipesPage() {
                               </td>
                               <td className="px-4 py-3 font-sans">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                                    ing.itemRole === "PACKAGING"
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold border ${ing.itemRole === "PACKAGING"
                                       ? "bg-amber-50 text-amber-800 border-amber-200"
                                       : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                  }`}
+                                    }`}
                                 >
                                   {ing.itemRole === "PACKAGING" ? "Embalagem" : "Insumo"}
                                 </span>
@@ -753,9 +746,9 @@ export default function RestaurantRecipesPage() {
                   const totalBatch = calcRecipeCost(selectedRecipe.items);
                   const unitCost = totalBatch / (selectedRecipe.yieldAmount || 1);
                   const profit = selectedRecipe.salePrice - unitCost;
-                  const cmv =
+                  const profitMargin =
                     selectedRecipe.salePrice > 0
-                      ? ((unitCost / selectedRecipe.salePrice) * 100).toFixed(1)
+                      ? ((profit / selectedRecipe.salePrice) * 100).toFixed(1)
                       : "0.0";
                   return (
                     <div className="bg-[#e8f0fc] p-4 rounded-2xl border border-[#c4d5ee] grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
@@ -777,18 +770,18 @@ export default function RestaurantRecipesPage() {
                       </div>
                       <div>
                         <span className="text-[10px] text-slate-500 uppercase font-bold block">
-                          Margem Bruta
+                          Lucro por Unidade
                         </span>
-                        <span className="text-base font-black text-gray-900 font-mono">
+                        <span className={`text-base font-black font-mono ${profit >= 0 ? "text-gray-900" : "text-rose-600"}`}>
                           R$ {fmt(profit)}
                         </span>
                       </div>
                       <div>
                         <span className="text-[10px] text-slate-500 uppercase font-bold block">
-                          CMV Real
+                          Margem de Lucro
                         </span>
-                        <span className="text-base font-black font-mono text-indigo-700">
-                          {cmv}%
+                        <span className={`text-base font-black font-mono ${profit >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                          {profitMargin}%
                         </span>
                       </div>
                     </div>
@@ -836,11 +829,10 @@ export default function RestaurantRecipesPage() {
                     key={f.key}
                     type="button"
                     onClick={() => setMaterialRoleFilter(f.key)}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${
-                      materialRoleFilter === f.key
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${materialRoleFilter === f.key
                         ? "bg-indigo-600 text-white"
                         : "text-gray-600 hover:text-gray-900"
-                    }`}
+                      }`}
                   >
                     {f.label}
                   </button>
@@ -906,11 +898,10 @@ export default function RestaurantRecipesPage() {
                         </td>
                         <td className="px-4 py-3 text-center font-sans">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                              mat.isPackaging
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${mat.isPackaging
                                 ? "bg-amber-50 text-amber-800 border-amber-200"
                                 : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                            }`}
+                              }`}
                           >
                             {mat.isPackaging ? "Embalagem" : "Insumo"}
                           </span>
@@ -922,9 +913,8 @@ export default function RestaurantRecipesPage() {
                           R$ {fmt(mat.cost)}
                         </td>
                         <td
-                          className={`px-4 py-3 text-center font-bold ${
-                            isLow ? "text-amber-700" : "text-gray-900"
-                          }`}
+                          className={`px-4 py-3 text-center font-bold ${isLow ? "text-amber-700" : "text-gray-900"
+                            }`}
                         >
                           {mat.stock} {mat.unit}
                         </td>
@@ -1088,11 +1078,10 @@ export default function RestaurantRecipesPage() {
                         className="flex items-center justify-between gap-2 bg-[#f3f7fe] p-2.5 rounded-xl border border-indigo-100 text-xs"
                       >
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                            ing.itemRole === "PACKAGING"
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${ing.itemRole === "PACKAGING"
                               ? "bg-amber-50 text-amber-800 border-amber-200"
                               : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          }`}
+                            }`}
                         >
                           {ing.itemRole === "PACKAGING" ? "Embalagem" : "Insumo"}
                         </span>
