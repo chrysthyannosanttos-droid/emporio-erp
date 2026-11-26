@@ -4,6 +4,7 @@ import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
 import { toPlain } from "@/lib/serialize";
 import { getSession } from "@/lib/session";
+import { isProductEligibleForStore } from "@/lib/storeEligibility";
 
 const ALLOWED_DIGITAL_DELIVERY_TYPES = new Set(["RETIRADA", "MESA", "ENTREGA"]);
 const ALLOWED_NEXT_DIGITAL_STATUSES = new Set([
@@ -572,6 +573,25 @@ export async function toggleProductDigitalMenu(productId: string, show: boolean)
       return { error: "Não autorizado" };
     }
 
+    if (Boolean(show)) {
+      const prod = await prisma.product.findFirst({
+        where: { id: productId, companyId: session.companyId },
+        select: {
+          id: true,
+          name: true,
+          active: true,
+          isRawMaterial: true,
+          isPackaging: true,
+          category: { select: { name: true } },
+        },
+      });
+      if (!prod || !isProductEligibleForStore(prod)) {
+        return {
+          error: "Apenas produtos da categoria para revenda podem ser publicados na loja online.",
+        };
+      }
+    }
+
     const updated = await prisma.product.updateMany({
       where: {
         id: productId,
@@ -604,9 +624,30 @@ export async function bulkToggleDigitalMenu(productIds: string[], show: boolean)
       return { error: "Nenhum produto selecionado." };
     }
 
+    let targetIds = productIds;
+    if (Boolean(show)) {
+      const candidates = await prisma.product.findMany({
+        where: { id: { in: productIds }, companyId: session.companyId },
+        select: {
+          id: true,
+          name: true,
+          active: true,
+          isRawMaterial: true,
+          isPackaging: true,
+          category: { select: { name: true } },
+        },
+      });
+      targetIds = candidates.filter((p) => isProductEligibleForStore(p)).map((p) => p.id);
+      if (targetIds.length === 0) {
+        return {
+          error: "Nenhum dos produtos selecionados pertence à categoria para revenda.",
+        };
+      }
+    }
+
     await prisma.product.updateMany({
       where: {
-        id: { in: productIds },
+        id: { in: targetIds },
         companyId: session.companyId,
         isRawMaterial: false,
         isPackaging: false,

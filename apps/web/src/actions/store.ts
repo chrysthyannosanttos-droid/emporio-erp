@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { toPlain } from "@/lib/serialize";
 import { getSession } from "@/lib/session";
+import { isProductEligibleForStore } from "@/lib/storeEligibility";
 import {
   createStoreCustomerSession,
   deleteStoreCustomerSession,
@@ -694,7 +695,7 @@ export async function getStoreAdminDashboardData() {
         },
       }),
       prisma.product.findMany({
-        where: { companyId, isRawMaterial: false, isPackaging: false },
+        where: { companyId, active: true, isRawMaterial: false, isPackaging: false },
         include: { category: { select: { id: true, name: true } } },
         orderBy: { name: "asc" },
       }),
@@ -742,6 +743,8 @@ export async function getStoreAdminDashboardData() {
 
     if (!company) return { error: "Empresa não encontrada." };
 
+    const resaleProducts = products.filter((p) => isProductEligibleForStore(p));
+
     const now = new Date();
     const startOfToday = new Date(now);
     startOfToday.setHours(0, 0, 0, 0);
@@ -764,11 +767,11 @@ export async function getStoreAdminDashboardData() {
       ["CONFIRMED", "PREPARING", "READY", "OUT_FOR_DELIVERY"].includes(o.status)
     ).length;
 
-    const activeMenuProducts = products.filter((p) => p.showInDigitalMenu).length;
-    const promoProductsCount = products.filter(
+    const activeMenuProducts = resaleProducts.filter((p) => p.showInDigitalMenu).length;
+    const promoProductsCount = resaleProducts.filter(
       (p) => p.promoPrice !== null && Number(p.promoPrice) > 0 && Number(p.promoPrice) < Number(p.price)
     ).length;
-    const lowStockProductsCount = products.filter(
+    const lowStockProductsCount = resaleProducts.filter(
       (p) => p.showInDigitalMenu && Number(p.stock || 0) <= Math.max(5, Number(p.minStock || 0))
     ).length;
 
@@ -810,7 +813,7 @@ export async function getStoreAdminDashboardData() {
         salesMonth,
         newOrdersCount,
         inProgressOrdersCount,
-        totalProductsCount: products.length,
+        totalProductsCount: resaleProducts.length,
         activeMenuProducts,
         promoProductsCount,
         lowStockProductsCount,
@@ -823,7 +826,7 @@ export async function getStoreAdminDashboardData() {
         digitalMenuPaymentMethods: parsedPayments,
       }),
       products: toPlain(
-        products.map((p) => ({
+        resaleProducts.map((p) => ({
           ...p,
           price: Number(p.price || 0),
           cost: p.cost !== null ? Number(p.cost) : null,
@@ -885,6 +888,28 @@ export async function upsertStoreProduct(input: {
         ? Number(input.promoPrice)
         : null;
 
+    if (Boolean(input.showInDigitalMenu)) {
+      const cat = input.categoryId
+        ? await prisma.category.findFirst({
+            where: { id: input.categoryId, companyId: session.companyId },
+            select: { name: true },
+          })
+        : null;
+      if (
+        !isProductEligibleForStore({
+          active: true,
+          isRawMaterial: false,
+          isPackaging: false,
+          name,
+          category: cat,
+        })
+      ) {
+        return {
+          error: "Apenas produtos da categoria para revenda podem ser publicados na loja online.",
+        };
+      }
+    }
+
     const dataPayload = {
       name,
       description: input.description?.trim() || null,
@@ -916,6 +941,27 @@ export async function upsertStoreProduct(input: {
     return { success: true };
   } catch (err: any) {
     return { error: err.message || "Erro ao salvar produto." };
+  }
+}
+
+export async function updateStoreProductImage(productId: string, imageUrl: string | null) {
+  try {
+    const session = await getSession();
+    if (!session?.companyId) return { error: "Não autorizado." };
+
+    const updated = await prisma.product.updateMany({
+      where: { id: productId, companyId: session.companyId },
+      data: { imageUrl: imageUrl?.trim() || null },
+    });
+
+    if (updated.count === 0) {
+      return { error: "Produto não encontrado." };
+    }
+
+    await revalidateStorefront(session.companyId);
+    return { success: true };
+  } catch (err: any) {
+    return { error: err.message || "Erro ao atualizar foto do produto." };
   }
 }
 

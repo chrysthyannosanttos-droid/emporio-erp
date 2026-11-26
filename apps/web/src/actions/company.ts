@@ -5,6 +5,7 @@ import { getSession } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { toPlain } from "@/lib/serialize";
+import { isProductEligibleForStore } from "@/lib/storeEligibility";
 
 // ─── Obter dados da empresa do Tenant logado ──────────────────────────────
 export async function getTenantCompanyInfo() {
@@ -480,6 +481,7 @@ export async function getPublicCompany(companyIdOrSlug: string) {
     prisma.product.findMany({
       where: {
         companyId: company.id,
+        active: true,
         showInDigitalMenu: true,
         isRawMaterial: false,
         isPackaging: false,
@@ -499,6 +501,9 @@ export async function getPublicCompany(companyIdOrSlug: string) {
         barcode: true,
         internalCode: true,
         brand: true,
+        active: true,
+        isRawMaterial: true,
+        isPackaging: true,
         isSelfProduced: true,
         categoryId: true,
         category: {
@@ -532,7 +537,7 @@ export async function getPublicCompany(companyIdOrSlug: string) {
   const activeCategoryIds = new Set(allCategories.map((c) => c.id));
 
   const normalizedProducts = products
-    .filter((p) => !p.categoryId || activeCategoryIds.has(p.categoryId))
+    .filter((p) => (!p.categoryId || activeCategoryIds.has(p.categoryId)) && isProductEligibleForStore(p))
     .map((p) => {
       const regularPrice = Number(p.price || 0);
       const rawPromo = p.promoPrice !== null && p.promoPrice !== undefined ? Number(p.promoPrice) : null;

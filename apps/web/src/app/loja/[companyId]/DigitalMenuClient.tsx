@@ -352,8 +352,8 @@ export function DigitalMenuClient({
   const whatsappDigits = (company.whatsapp || company.phone || "").replace(/\D/g, "");
   const whatsappLink = whatsappDigits
     ? `https://wa.me/${whatsappDigits.startsWith("55") ? whatsappDigits : `55${whatsappDigits}`}?text=${encodeURIComponent(
-        `Olá! Estou no catálogo online do ${displayStoreName} e gostaria de tirar uma dúvida.`
-      )}`
+      `Olá! Estou no catálogo online do ${displayStoreName} e gostaria de tirar uma dúvida.`
+    )}`
     : null;
 
   const deliveryFeeBase = Number(company.digitalMenuDeliveryFee || 0);
@@ -461,28 +461,28 @@ export function DigitalMenuClient({
           setSelectedOrderDetail((prev) =>
             prev && prev.id === orderId
               ? {
-                  ...prev,
-                  paymentStatus: "PAID",
-                  status: prev.status === "PENDING_APPROVAL" ? "CONFIRMED" : prev.status,
-                  pixPaidAt: new Date().toISOString(),
-                }
+                ...prev,
+                paymentStatus: "PAID",
+                status: prev.status === "PENDING_APPROVAL" ? "CONFIRMED" : prev.status,
+                pixPaidAt: new Date().toISOString(),
+              }
               : prev
           );
           setCustomerOrders((prev) =>
             prev.map((o) =>
               o.id === orderId
                 ? {
-                    ...o,
-                    paymentStatus: "PAID",
-                    status: o.status === "PENDING_APPROVAL" ? "CONFIRMED" : o.status,
-                    pixPaidAt: new Date().toISOString(),
-                  }
+                  ...o,
+                  paymentStatus: "PAID",
+                  status: o.status === "PENDING_APPROVAL" ? "CONFIRMED" : o.status,
+                  pixPaidAt: new Date().toISOString(),
+                }
                 : o
             )
           );
           showToast("✓ Pagamento via PIX confirmado com sucesso!");
         }
-      } catch {}
+      } catch { }
     }, 4000);
 
     return () => {
@@ -513,13 +513,13 @@ export function DigitalMenuClient({
         const parsedFavs = JSON.parse(savedFavs);
         if (Array.isArray(parsedFavs)) setFavorites(parsedFavs);
       }
-    } catch {}
+    } catch { }
   }, [storageCartKey, storageFavKey]);
 
   useEffect(() => {
     try {
       localStorage.setItem(storageCartKey, JSON.stringify(cart));
-    } catch {}
+    } catch { }
   }, [cart, storageCartKey]);
 
   const refreshAccount = async () => {
@@ -570,7 +570,7 @@ export function DigitalMenuClient({
           }
         });
       }
-    } catch {}
+    } catch { }
   }, [companyKey]);
 
   const lookupCep = async (rawCep: string) => {
@@ -586,7 +586,7 @@ export function DigitalMenuClient({
         if (data.localidade) setAddrCity(data.localidade);
         if (data.uf) setAddrState(data.uf);
       }
-    } catch {}
+    } catch { }
   };
 
   const categories = useMemo(() => {
@@ -664,10 +664,10 @@ export function DigitalMenuClient({
         return prev.map((item, i) =>
           i === idx
             ? {
-                ...item,
-                quantity: roundQty(item.quantity + chosenQty),
-                notes: note !== undefined ? note : item.notes,
-              }
+              ...item,
+              quantity: roundQty(item.quantity + chosenQty),
+              notes: note !== undefined ? note : item.notes,
+            }
             : item
         );
       }
@@ -691,7 +691,7 @@ export function DigitalMenuClient({
     setFavorites(localNext);
     try {
       localStorage.setItem(storageFavKey, JSON.stringify(localNext));
-    } catch {}
+    } catch { }
 
     if (loggedCustomer) {
       const res = await toggleStoreFavorite(companyKey, productId);
@@ -710,17 +710,17 @@ export function DigitalMenuClient({
       const res =
         authMode === "register"
           ? await registerStoreCustomer({
-              companyIdOrSlug: companyKey,
-              name: authName,
-              phone: authPhone,
-              email: authEmail,
-              password: authPassword,
-            })
+            companyIdOrSlug: companyKey,
+            name: authName,
+            phone: authPhone,
+            email: authEmail,
+            password: authPassword,
+          })
           : await loginStoreCustomer({
-              companyIdOrSlug: companyKey,
-              emailOrPhone: authEmail,
-              password: authPassword,
-            });
+            companyIdOrSlug: companyKey,
+            emailOrPhone: authEmail,
+            password: authPassword,
+          });
       if ("error" in res && res.error) {
         setAuthError(res.error);
         return;
@@ -797,16 +797,16 @@ export function DigitalMenuClient({
         addressData:
           deliveryType === "ENTREGA" && useNewAddress
             ? {
-                label: addrLabel,
-                zipCode: addrCep,
-                street: addrStreet,
-                number: addrNumber,
-                complement: addrComplement,
-                neighborhood: addrNeighborhood,
-                city: addrCity,
-                state: addrState,
-                reference: addrReference,
-              }
+              label: addrLabel,
+              zipCode: addrCep,
+              street: addrStreet,
+              number: addrNumber,
+              complement: addrComplement,
+              neighborhood: addrNeighborhood,
+              city: addrCity,
+              state: addrState,
+              reference: addrReference,
+            }
             : undefined,
         saveAddress: Boolean(loggedCustomer && deliveryType === "ENTREGA" && useNewAddress && saveAddressForFuture),
         paymentMethod,
@@ -826,7 +826,7 @@ export function DigitalMenuClient({
       const created = res.order as unknown as SubmittedOrder;
       try {
         sessionStorage.setItem(storageLastOrderKey, created.id);
-      } catch {}
+      } catch { }
 
       // Se for pagamento PIX, gera cobrança dinâmica caso gateway esteja ativo
       if (paymentMethod === "PIX") {
@@ -839,7 +839,7 @@ export function DigitalMenuClient({
             created.paymentStatus = "PENDING";
             created.paymentTransactionId = pixRes.transactionId;
           }
-        } catch {}
+        } catch { }
       }
 
       setCart([]);
@@ -896,7 +896,7 @@ export function DigitalMenuClient({
               return prev.map((o) => (o.id === updated.id ? updated : o));
             });
           }
-        } catch {}
+        } catch { }
       }
     }, 6000);
 
@@ -911,13 +911,13 @@ export function DigitalMenuClient({
         setSelectedOrderDetail((prev) =>
           prev && prev.id === orderId
             ? {
-                ...prev,
-                pixQrCodeUrl: pixRes.qrCodeUrl,
-                pixQrCodeText: pixRes.qrCodeText,
-                paymentGateway: pixRes.provider,
-                paymentStatus: "PENDING",
-                paymentTransactionId: pixRes.transactionId,
-              }
+              ...prev,
+              pixQrCodeUrl: pixRes.qrCodeUrl,
+              pixQrCodeText: pixRes.qrCodeText,
+              paymentGateway: pixRes.provider,
+              paymentStatus: "PENDING",
+              paymentTransactionId: pixRes.transactionId,
+            }
             : prev
         );
         showToast("Código Pix gerado!");
@@ -1034,11 +1034,10 @@ export function DigitalMenuClient({
                   setActiveBottomTab((prev) => (prev === "favorites" ? "home" : "favorites"));
                   catalogSectionRef.current?.scrollIntoView({ behavior: "smooth" });
                 }}
-                className={`hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                  activeBottomTab === "favorites"
+                className={`hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold transition-colors cursor-pointer ${activeBottomTab === "favorites"
                     ? "bg-lime-300 text-[#0B5D2E]"
                     : "bg-white/10 hover:bg-white/20 text-white"
-                }`}
+                  }`}
                 title="Meus Favoritos"
               >
                 <Heart size={15} className={activeBottomTab === "favorites" ? "fill-[#0B5D2E]" : ""} />
@@ -1141,9 +1140,8 @@ export function DigitalMenuClient({
               {bannerSlides.map((slide, idx) => (
                 <div
                   key={slide.id || idx}
-                  className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
-                    idx === currentSlideIdx ? "opacity-100 z-0" : "opacity-0 pointer-events-none"
-                  }`}
+                  className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${idx === currentSlideIdx ? "opacity-100 z-0" : "opacity-0 pointer-events-none"
+                    }`}
                 >
                   <img
                     src={slide.imageUrl}
@@ -1219,11 +1217,10 @@ export function DigitalMenuClient({
                     key={slide.id || idx}
                     type="button"
                     onClick={() => setCurrentSlideIdx(idx)}
-                    className={`transition-all duration-300 rounded-full cursor-pointer ${
-                      idx === currentSlideIdx
+                    className={`transition-all duration-300 rounded-full cursor-pointer ${idx === currentSlideIdx
                         ? "w-7 h-2.5 bg-[#076F3A]"
                         : "w-2.5 h-2.5 bg-slate-300 hover:bg-emerald-400"
-                    }`}
+                      }`}
                     aria-label={`Ver foto ${idx + 1} de ${bannerSlides.length}`}
                   />
                 ))}
@@ -1257,11 +1254,10 @@ export function DigitalMenuClient({
                 setSelectedCategory("ALL");
                 setActiveBottomTab("home");
               }}
-              className={`snap-start shrink-0 w-[88px] sm:w-[106px] rounded-2xl p-2 border-2 transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
-                selectedCategory === "ALL" && activeBottomTab !== "favorites"
+              className={`snap-start shrink-0 w-[88px] sm:w-[106px] rounded-2xl p-2 border-2 transition-all flex flex-col items-center gap-1.5 cursor-pointer ${selectedCategory === "ALL" && activeBottomTab !== "favorites"
                   ? "bg-emerald-50 border-[#0B5D2E] shadow-xs"
                   : "bg-white border-emerald-100 hover:border-emerald-300"
-              }`}
+                }`}
             >
               <div className="w-16 h-14 sm:w-20 sm:h-16 rounded-xl overflow-hidden bg-emerald-100">
                 <img
@@ -1285,18 +1281,21 @@ export function DigitalMenuClient({
                     setSelectedCategory(cat.id);
                     setActiveBottomTab("home");
                   }}
-                  className={`snap-start shrink-0 w-[94px] sm:w-[112px] rounded-2xl p-2 border-2 transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
-                    active
+                  className={`snap-start shrink-0 w-[94px] sm:w-[112px] rounded-2xl p-2 border-2 transition-all flex flex-col items-center gap-1.5 cursor-pointer ${active
                       ? "bg-emerald-50 border-[#0B5D2E] shadow-xs"
                       : "bg-white border-emerald-100 hover:border-emerald-300"
-                  }`}
+                    }`}
                 >
-                  <div className="w-16 h-14 sm:w-20 sm:h-16 rounded-xl overflow-hidden bg-emerald-50">
-                    <img
-                      src={resolveCategoryImage(cat.name, cat.imageUrl)}
-                      alt={cat.name}
-                      className="w-full h-full object-cover"
-                    />
+                  <div className="w-16 h-14 sm:w-20 sm:h-16 rounded-xl overflow-hidden bg-emerald-50 flex items-center justify-center">
+                    {resolveCategoryImage(cat.name, cat.imageUrl) ? (
+                      <img
+                        src={resolveCategoryImage(cat.name, cat.imageUrl)}
+                        alt={cat.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <ShoppingBag size={22} className="text-[#0B5D2E]/50" />
+                    )}
                   </div>
                   <span className="text-[11px] font-extrabold text-center text-slate-800 line-clamp-2 leading-tight">
                     {cat.name}
@@ -1358,12 +1357,16 @@ export function DigitalMenuClient({
                       }}
                       className="cursor-pointer"
                     >
-                      <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-emerald-50 mb-2.5">
-                        <img
-                          src={resolveProductImage(p)}
-                          alt={p.name}
-                          className="w-full h-full object-cover"
-                        />
+                      <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-emerald-50 mb-2.5 flex items-center justify-center">
+                        {resolveProductImage(p) ? (
+                          <img
+                            src={resolveProductImage(p)}
+                            alt={p.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <ShoppingBag size={30} className="text-[#0B5D2E]/35" />
+                        )}
                       </div>
                       <h3 className="font-bold text-slate-900 text-sm line-clamp-2 leading-snug">
                         {p.name}
@@ -1404,8 +1407,8 @@ export function DigitalMenuClient({
                 {activeBottomTab === "favorites"
                   ? "Meus Favoritos"
                   : selectedCategory === "ALL"
-                  ? "Nossos Produtos"
-                  : categories.find((c) => c.id === selectedCategory)?.name || "Produtos"}
+                    ? "Nossos Produtos"
+                    : categories.find((c) => c.id === selectedCategory)?.name || "Produtos"}
               </span>
             </h2>
             <span className="text-xs font-bold text-slate-500">
@@ -1437,169 +1440,172 @@ export function DigitalMenuClient({
             <>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
                 {visibleProducts.map((p) => {
-                const eff = getEffectiveUnitPrice(p);
-                const hasPromo = eff < Number(p.price);
-                const frac = isFractionalProduct(p.unit, p.name);
-                const step = frac ? 0.1 : 1;
-                const qtyVal = productQtyDraft[p.id] ?? (frac ? 0.5 : 1);
-                const isFav = favorites.includes(p.id);
-                const inCart = cart.find((c) => c.product.id === p.id);
+                  const eff = getEffectiveUnitPrice(p);
+                  const hasPromo = eff < Number(p.price);
+                  const frac = isFractionalProduct(p.unit, p.name);
+                  const step = frac ? 0.1 : 1;
+                  const qtyVal = productQtyDraft[p.id] ?? (frac ? 0.5 : 1);
+                  const isFav = favorites.includes(p.id);
+                  const inCart = cart.find((c) => c.product.id === p.id);
 
-                return (
-                  <div
-                    key={p.id}
-                    className="bg-white border border-emerald-100 rounded-3xl p-3 shadow-xs hover:shadow-md transition-all flex flex-col justify-between relative"
-                  >
-                    {hasPromo && (
-                      <span className="absolute top-3 left-3 z-10 bg-rose-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
-                        OFERTA
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFavorite(p.id)}
-                      className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/90 border border-slate-200 flex items-center justify-center shadow-2xs cursor-pointer"
-                      aria-label="Favoritar"
+                  return (
+                    <div
+                      key={p.id}
+                      className="bg-white border border-emerald-100 rounded-3xl p-3 shadow-xs hover:shadow-md transition-all flex flex-col justify-between relative"
                     >
-                      <Heart
-                        size={15}
-                        className={isFav ? "fill-rose-500 text-rose-500" : "text-slate-400"}
-                      />
-                    </button>
-
-                    <div>
-                      <div
-                        onClick={() => {
-                          setDetailProduct(p);
-                          setDetailQty(frac ? 0.5 : 1);
-                          setDetailNote("");
-                        }}
-                        className="aspect-[4/3] rounded-2xl overflow-hidden bg-emerald-50 mb-2.5 cursor-pointer"
-                      >
-                        <img
-                          src={resolveProductImage(p)}
-                          alt={p.name}
-                          loading="lazy"
-                          className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-
-                      {p.category?.name && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block mb-0.5 truncate">
-                          {p.category.name}
+                      {hasPromo && (
+                        <span className="absolute top-3 left-3 z-10 bg-rose-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+                          OFERTA
                         </span>
                       )}
-
-                      <h3
-                        onClick={() => {
-                          setDetailProduct(p);
-                          setDetailQty(frac ? 0.5 : 1);
-                          setDetailNote("");
-                        }}
-                        className="font-extrabold text-slate-900 text-xs sm:text-sm line-clamp-2 leading-snug cursor-pointer hover:text-[#0B5D2E]"
-                      >
-                        {p.name}
-                      </h3>
-
-                      {p.description && (
-                        <p className="text-[11px] text-slate-500 line-clamp-2 mt-1 leading-tight">
-                          {p.description}
-                        </p>
-                      )}
-
-                      <div className="mt-2">
-                        {hasPromo && (
-                          <span className="text-[11px] text-slate-400 line-through block">
-                            De R$ {fmtBRL(p.price)}
-                          </span>
-                        )}
-                        <div className="text-sm sm:text-base font-black text-[#0B5D2E] font-mono">
-                          {hasPromo ? "Por " : ""}R$ {fmtBRL(eff)}
-                          <span className="text-[10px] font-bold text-slate-500 ml-1">
-                            / {(p.unit || "UN").toLowerCase()}
-                          </span>
-                        </div>
-                        <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                          {p.stock > 0 ? `Disponível (${String(roundQty(p.stock)).replace(".", ",")} ${(p.unit || "un").toLowerCase()})` : "Sob encomenda"}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 pt-2.5 border-t border-emerald-50 space-y-2">
-                      {/* Seletor de quantidade / fração */}
-                      <div className="flex items-center justify-between bg-[#f4f8f4] border border-emerald-100 rounded-xl p-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setProductQtyDraft((prev) => ({
-                              ...prev,
-                              [p.id]: Math.max(frac ? 0.1 : 1, roundQty(qtyVal - step)),
-                            }))
-                          }
-                          className="w-7 h-7 rounded-lg bg-white text-[#0B5D2E] flex items-center justify-center shadow-2xs"
-                        >
-                          <Minus size={12} />
-                        </button>
-                        <span className="text-xs font-mono font-black text-slate-800 px-1">
-                          {fmtQty(qtyVal, p.unit, p.name)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setProductQtyDraft((prev) => ({
-                              ...prev,
-                              [p.id]: roundQty(qtyVal + step),
-                            }))
-                          }
-                          className="w-7 h-7 rounded-lg bg-white text-[#0B5D2E] flex items-center justify-center shadow-2xs"
-                        >
-                          <Plus size={12} />
-                        </button>
-                      </div>
-
-                      {frac && (
-                        <div className="grid grid-cols-3 gap-1">
-                          {[
-                            { label: "250g", v: 0.25 },
-                            { label: "500g", v: 0.5 },
-                            { label: "1kg", v: 1 },
-                          ].map((preset) => (
-                            <button
-                              key={preset.label}
-                              type="button"
-                              onClick={() =>
-                                setProductQtyDraft((prev) => ({ ...prev, [p.id]: preset.v }))
-                              }
-                              className={`py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                qtyVal === preset.v
-                                  ? "bg-[#0B5D2E] text-white border-[#0B5D2E]"
-                                  : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                              }`}
-                            >
-                              {preset.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
                       <button
                         type="button"
-                        onClick={() => addProductToCart(p, qtyVal)}
-                        className="w-full py-2 rounded-full bg-[#0B5D2E] hover:bg-[#084422] text-white font-bold text-xs shadow-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                        onClick={() => handleToggleFavorite(p.id)}
+                        className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/90 border border-slate-200 flex items-center justify-center shadow-2xs cursor-pointer"
+                        aria-label="Favoritar"
                       >
-                        <ShoppingBag size={13} />
-                        <span>Adicionar ao carrinho</span>
+                        <Heart
+                          size={15}
+                          className={isFav ? "fill-rose-500 text-rose-500" : "text-slate-400"}
+                        />
                       </button>
 
-                      {inCart && (
-                        <div className="text-center text-[10px] font-black text-emerald-700">
-                          ✓ No carrinho: {fmtQty(inCart.quantity, p.unit, p.name)}
+                      <div>
+                        <div
+                          onClick={() => {
+                            setDetailProduct(p);
+                            setDetailQty(frac ? 0.5 : 1);
+                            setDetailNote("");
+                          }}
+                          className="aspect-[4/3] rounded-2xl overflow-hidden bg-emerald-50 mb-2.5 cursor-pointer flex items-center justify-center"
+                        >
+                          {resolveProductImage(p) ? (
+                            <img
+                              src={resolveProductImage(p)}
+                              alt={p.name}
+                              loading="lazy"
+                              className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                            />
+                          ) : (
+                            <ShoppingBag size={32} className="text-[#0B5D2E]/35" />
+                          )}
                         </div>
-                      )}
+
+                        {p.category?.name && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block mb-0.5 truncate">
+                            {p.category.name}
+                          </span>
+                        )}
+
+                        <h3
+                          onClick={() => {
+                            setDetailProduct(p);
+                            setDetailQty(frac ? 0.5 : 1);
+                            setDetailNote("");
+                          }}
+                          className="font-extrabold text-slate-900 text-xs sm:text-sm line-clamp-2 leading-snug cursor-pointer hover:text-[#0B5D2E]"
+                        >
+                          {p.name}
+                        </h3>
+
+                        {p.description && (
+                          <p className="text-[11px] text-slate-500 line-clamp-2 mt-1 leading-tight">
+                            {p.description}
+                          </p>
+                        )}
+
+                        <div className="mt-2">
+                          {hasPromo && (
+                            <span className="text-[11px] text-slate-400 line-through block">
+                              De R$ {fmtBRL(p.price)}
+                            </span>
+                          )}
+                          <div className="text-sm sm:text-base font-black text-[#0B5D2E] font-mono">
+                            {hasPromo ? "Por " : ""}R$ {fmtBRL(eff)}
+                            <span className="text-[10px] font-bold text-slate-500 ml-1">
+                              / {(p.unit || "UN").toLowerCase()}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                            {p.stock > 0 ? `Disponível (${String(roundQty(p.stock)).replace(".", ",")} ${(p.unit || "un").toLowerCase()})` : "Sob encomenda"}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 pt-2.5 border-t border-emerald-50 space-y-2">
+                        {/* Seletor de quantidade / fração */}
+                        <div className="flex items-center justify-between bg-[#f4f8f4] border border-emerald-100 rounded-xl p-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProductQtyDraft((prev) => ({
+                                ...prev,
+                                [p.id]: Math.max(frac ? 0.1 : 1, roundQty(qtyVal - step)),
+                              }))
+                            }
+                            className="w-7 h-7 rounded-lg bg-white text-[#0B5D2E] flex items-center justify-center shadow-2xs"
+                          >
+                            <Minus size={12} />
+                          </button>
+                          <span className="text-xs font-mono font-black text-slate-800 px-1">
+                            {fmtQty(qtyVal, p.unit, p.name)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProductQtyDraft((prev) => ({
+                                ...prev,
+                                [p.id]: roundQty(qtyVal + step),
+                              }))
+                            }
+                            className="w-7 h-7 rounded-lg bg-white text-[#0B5D2E] flex items-center justify-center shadow-2xs"
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
+
+                        {frac && (
+                          <div className="grid grid-cols-3 gap-1">
+                            {[
+                              { label: "250g", v: 0.25 },
+                              { label: "500g", v: 0.5 },
+                              { label: "1kg", v: 1 },
+                            ].map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  setProductQtyDraft((prev) => ({ ...prev, [p.id]: preset.v }))
+                                }
+                                className={`py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${qtyVal === preset.v
+                                    ? "bg-[#0B5D2E] text-white border-[#0B5D2E]"
+                                    : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                  }`}
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => addProductToCart(p, qtyVal)}
+                          className="w-full py-2 rounded-full bg-[#0B5D2E] hover:bg-[#084422] text-white font-bold text-xs shadow-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                        >
+                          <ShoppingBag size={13} />
+                          <span>Adicionar ao carrinho</span>
+                        </button>
+
+                        {inCart && (
+                          <div className="text-center text-[10px] font-black text-emerald-700">
+                            ✓ No carrinho: {fmtQty(inCart.quantity, p.unit, p.name)}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
               </div>
 
               {filteredProducts.length > visibleProducts.length && (
@@ -1691,9 +1697,8 @@ export function DigitalMenuClient({
             setSelectedCategory("ALL");
             scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
           }}
-          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${
-            activeBottomTab === "home" ? "text-lime-300" : "text-emerald-100"
-          }`}
+          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${activeBottomTab === "home" ? "text-lime-300" : "text-emerald-100"
+            }`}
         >
           <Home size={18} />
           <span>Início</span>
@@ -1704,9 +1709,8 @@ export function DigitalMenuClient({
             setActiveBottomTab("categories");
             categoriesSectionRef.current?.scrollIntoView({ behavior: "smooth" });
           }}
-          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${
-            activeBottomTab === "categories" ? "text-lime-300" : "text-emerald-100"
-          }`}
+          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${activeBottomTab === "categories" ? "text-lime-300" : "text-emerald-100"
+            }`}
         >
           <LayoutGrid size={18} />
           <span>Categorias</span>
@@ -1717,9 +1721,8 @@ export function DigitalMenuClient({
             setActiveBottomTab("favorites");
             catalogSectionRef.current?.scrollIntoView({ behavior: "smooth" });
           }}
-          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${
-            activeBottomTab === "favorites" ? "text-lime-300" : "text-emerald-100"
-          }`}
+          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${activeBottomTab === "favorites" ? "text-lime-300" : "text-emerald-100"
+            }`}
         >
           <Heart size={18} />
           <span>Favoritos</span>
@@ -1741,9 +1744,8 @@ export function DigitalMenuClient({
             setActiveBottomTab("account");
             setAccountModalOpen(true);
           }}
-          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${
-            activeBottomTab === "account" ? "text-lime-300" : "text-emerald-100"
-          }`}
+          className={`flex flex-col items-center gap-0.5 py-1 text-[10px] font-bold ${activeBottomTab === "account" ? "text-lime-300" : "text-emerald-100"
+            }`}
         >
           <User size={18} />
           <span>Minha Conta</span>
@@ -1875,12 +1877,16 @@ export function DigitalMenuClient({
       {detailProduct && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-lg max-h-[92vh] overflow-y-auto shadow-2xl">
-            <div className="relative aspect-[16/10] bg-emerald-50">
-              <img
-                src={resolveProductImage(detailProduct)}
-                alt={detailProduct.name}
-                className="w-full h-full object-cover"
-              />
+            <div className="relative aspect-[16/10] bg-emerald-50 flex items-center justify-center">
+              {resolveProductImage(detailProduct) ? (
+                <img
+                  src={resolveProductImage(detailProduct)}
+                  alt={detailProduct.name}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <ShoppingBag size={44} className="text-[#0B5D2E]/30" />
+              )}
               <button
                 type="button"
                 onClick={() => setDetailProduct(null)}
@@ -2049,11 +2055,17 @@ export function DigitalMenuClient({
                           key={item.product.id}
                           className="bg-[#f4f8f4] border border-emerald-100 rounded-2xl p-3 flex gap-3 items-center"
                         >
-                          <img
-                            src={resolveProductImage(item.product)}
-                            alt={item.product.name}
-                            className="w-16 h-16 rounded-xl object-cover shrink-0 bg-white"
-                          />
+                          {resolveProductImage(item.product) ? (
+                            <img
+                              src={resolveProductImage(item.product)}
+                              alt={item.product.name}
+                              className="w-16 h-16 rounded-xl object-cover shrink-0 bg-white"
+                            />
+                          ) : (
+                            <div className="w-16 h-16 rounded-xl shrink-0 bg-white border border-emerald-100 flex items-center justify-center">
+                              <ShoppingBag size={20} className="text-[#0B5D2E]/40" />
+                            </div>
+                          )}
                           <div className="flex-1 min-w-0">
                             <div className="flex justify-between items-start gap-2">
                               <span className="font-bold text-xs sm:text-sm text-slate-900 truncate">
@@ -2154,11 +2166,10 @@ export function DigitalMenuClient({
                           key={opt.key}
                           type="button"
                           onClick={() => setDeliveryType(opt.key)}
-                          className={`p-2.5 rounded-2xl border-2 text-center flex flex-col items-center gap-1 text-[11px] font-bold transition-all cursor-pointer ${
-                            deliveryType === opt.key
+                          className={`p-2.5 rounded-2xl border-2 text-center flex flex-col items-center gap-1 text-[11px] font-bold transition-all cursor-pointer ${deliveryType === opt.key
                               ? "border-[#0B5D2E] bg-emerald-50 text-[#0B5D2E]"
                               : "border-slate-200 text-slate-600"
-                          }`}
+                            }`}
                         >
                           {opt.icon}
                           <span className="leading-tight">{opt.label}</span>
@@ -2199,11 +2210,10 @@ export function DigitalMenuClient({
                           {savedAddresses.map((addr) => (
                             <label
                               key={addr.id}
-                              className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer ${
-                                selectedAddressId === addr.id
+                              className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer ${selectedAddressId === addr.id
                                   ? "bg-white border-[#0B5D2E]"
                                   : "bg-white/60 border-slate-200"
-                              }`}
+                                }`}
                             >
                               <input
                                 type="radio"
@@ -2335,11 +2345,10 @@ export function DigitalMenuClient({
                           key={pm}
                           type="button"
                           onClick={() => setPaymentMethod(pm)}
-                          className={`px-3 py-2 rounded-xl border text-xs font-bold text-left transition-all cursor-pointer ${
-                            paymentMethod === pm
+                          className={`px-3 py-2 rounded-xl border text-xs font-bold text-left transition-all cursor-pointer ${paymentMethod === pm
                               ? "border-[#0B5D2E] bg-emerald-50 text-[#0B5D2E]"
                               : "border-slate-200 text-slate-600"
-                          }`}
+                            }`}
                         >
                           {PAYMENT_OPTION_LABELS[pm] || pm}
                         </button>
@@ -2432,9 +2441,8 @@ export function DigitalMenuClient({
                       setAuthMode("login");
                       setAuthError("");
                     }}
-                    className={`py-2 rounded-xl text-xs font-black cursor-pointer ${
-                      authMode === "login" ? "bg-[#0B5D2E] text-white" : "text-[#0B5D2E]"
-                    }`}
+                    className={`py-2 rounded-xl text-xs font-black cursor-pointer ${authMode === "login" ? "bg-[#0B5D2E] text-white" : "text-[#0B5D2E]"
+                      }`}
                   >
                     Já tenho conta
                   </button>
@@ -2444,9 +2452,8 @@ export function DigitalMenuClient({
                       setAuthMode("register");
                       setAuthError("");
                     }}
-                    className={`py-2 rounded-xl text-xs font-black cursor-pointer ${
-                      authMode === "register" ? "bg-[#0B5D2E] text-white" : "text-[#0B5D2E]"
-                    }`}
+                    className={`py-2 rounded-xl text-xs font-black cursor-pointer ${authMode === "register" ? "bg-[#0B5D2E] text-white" : "text-[#0B5D2E]"
+                      }`}
                   >
                     Criar minha conta
                   </button>
@@ -2506,8 +2513,8 @@ export function DigitalMenuClient({
                     {authBusy
                       ? "Aguarde..."
                       : authMode === "register"
-                      ? "Criar conta e entrar"
-                      : "Entrar na minha conta"}
+                        ? "Criar conta e entrar"
+                        : "Entrar na minha conta"}
                   </button>
                 </form>
 
@@ -2554,11 +2561,10 @@ export function DigitalMenuClient({
                       key={t.key}
                       type="button"
                       onClick={() => setAccountTab(t.key)}
-                      className={`px-3 py-2.5 text-xs font-black border-b-2 transition-colors cursor-pointer ${
-                        accountTab === t.key
+                      className={`px-3 py-2.5 text-xs font-black border-b-2 transition-colors cursor-pointer ${accountTab === t.key
                           ? "border-[#0B5D2E] text-[#0B5D2E]"
                           : "border-transparent text-slate-500"
-                      }`}
+                        }`}
                     >
                       {t.label}
                     </button>
@@ -2860,14 +2866,12 @@ export function DigitalMenuClient({
                           return (
                             <div key={st.key} className="text-center space-y-1">
                               <div
-                                className={`h-2 rounded-full ${
-                                  done ? "bg-[#0B5D2E]" : "bg-slate-200"
-                                }`}
+                                className={`h-2 rounded-full ${done ? "bg-[#0B5D2E]" : "bg-slate-200"
+                                  }`}
                               />
                               <span
-                                className={`text-[10px] font-bold block leading-tight ${
-                                  done ? "text-[#0B5D2E]" : "text-slate-400"
-                                }`}
+                                className={`text-[10px] font-bold block leading-tight ${done ? "text-[#0B5D2E]" : "text-slate-400"
+                                  }`}
                               >
                                 {st.label}
                               </span>
@@ -2888,8 +2892,8 @@ export function DigitalMenuClient({
                     {selectedOrderDetail.deliveryType === "ENTREGA"
                       ? "Entrega em domicílio"
                       : selectedOrderDetail.deliveryType === "MESA"
-                      ? "Mesa / Na loja"
-                      : "Retirada no local"}
+                        ? "Mesa / Na loja"
+                        : "Retirada no local"}
                   </strong>
                 </div>
                 {selectedOrderDetail.deliveryLocation && (

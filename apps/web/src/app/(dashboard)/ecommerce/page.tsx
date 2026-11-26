@@ -49,9 +49,11 @@ import {
   resolveProductImage,
   resizeImageFileToDataUrl,
 } from "@/components/EmporioStoreBrand";
+import { isCategoryEligibleForStore } from "@/lib/storeEligibility";
 import {
   getStoreAdminDashboardData,
   upsertStoreProduct,
+  updateStoreProductImage,
   deleteStoreProduct,
   upsertStoreCategory,
   reorderStoreCategory,
@@ -576,6 +578,47 @@ export default function EcommerceStoreAdminPage() {
     }
   };
 
+  const handleQuickProductImageUpload = async (
+    productId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      setBusyId(productId);
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      const res = await updateStoreProductImage(productId, dataUrl);
+      if (res?.error) {
+        notify(res.error);
+      } else {
+        notify("Foto do produto atualizada!");
+        loadData();
+      }
+    } catch (err: any) {
+      notify(err.message || "Erro ao atualizar foto do produto.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleClearProductImage = async (productId: string) => {
+    try {
+      setBusyId(productId);
+      const res = await updateStoreProductImage(productId, null);
+      if (res?.error) {
+        notify(res.error);
+      } else {
+        notify("Foto removida do produto!");
+        loadData();
+      }
+    } catch (err: any) {
+      notify(err.message || "Erro ao remover foto.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const maxChartRevenue = Math.max(1, ...chart7Days.map((d) => Number(d.revenue || 0)));
   const maxChartOrders = Math.max(1, ...chart7Days.map((d) => Number(d.ordersCount || 0)));
 
@@ -1063,12 +1106,14 @@ export default function EcommerceStoreAdminPage() {
                 onChange={(e) => setProductCatFilter(e.target.value)}
                 className="bg-[#f4f8f4] border border-emerald-100 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none"
               >
-                <option value="ALL">Todas Categorias</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                <option value="ALL">Todas Categorias (Para Revenda)</option>
+                {categories
+                  .filter((c) => isCategoryEligibleForStore(c.name))
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
               </select>
               <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#0B5D2E] cursor-pointer">
                 <input
@@ -1107,11 +1152,17 @@ export default function EcommerceStoreAdminPage() {
                     <tr key={p.id} className="hover:bg-emerald-50/30">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
-                          <img
-                            src={resolveProductImage(p)}
-                            alt={p.name}
-                            className="w-10 h-10 rounded-xl object-cover bg-emerald-50 shrink-0"
-                          />
+                          {resolveProductImage(p) ? (
+                            <img
+                              src={resolveProductImage(p)}
+                              alt={p.name}
+                              className="w-10 h-10 rounded-xl object-cover bg-emerald-50 shrink-0 border border-emerald-100"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+                              <Package size={16} className="text-emerald-700/40" />
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <div className="font-bold text-slate-900 truncate max-w-[260px]">{p.name}</div>
                             {p.description && (
@@ -1119,6 +1170,29 @@ export default function EcommerceStoreAdminPage() {
                                 {p.description}
                               </div>
                             )}
+                            <div className="flex items-center gap-2 mt-1">
+                              <label className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-[#0B5D2E] border border-emerald-200 text-[10px] font-bold cursor-pointer">
+                                <Upload size={10} />
+                                <span>{busyId === p.id ? "Enviando..." : p.imageUrl ? "Alterar foto" : "Enviar foto"}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  disabled={busyId === p.id}
+                                  onChange={(e) => handleQuickProductImageUpload(p.id, e)}
+                                />
+                              </label>
+                              {p.imageUrl && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === p.id}
+                                  onClick={() => handleClearProductImage(p.id)}
+                                  className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                                >
+                                  Remover foto
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -1138,7 +1212,11 @@ export default function EcommerceStoreAdminPage() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await toggleProductDigitalMenu(p.id, !p.showInDigitalMenu);
+                            const r = await toggleProductDigitalMenu(p.id, !p.showInDigitalMenu);
+                            if (r?.error) {
+                              notify(r.error);
+                              return;
+                            }
                             loadData();
                           }}
                           className={`px-3 py-1 rounded-full text-[10px] font-black cursor-pointer ${
@@ -1350,11 +1428,17 @@ export default function EcommerceStoreAdminPage() {
                     className="bg-white border-2 border-amber-200 rounded-3xl p-4 space-y-3 shadow-2xs"
                   >
                     <div className="flex items-center gap-3">
-                      <img
-                        src={resolveProductImage(p)}
-                        alt={p.name}
-                        className="w-16 h-16 rounded-2xl object-cover shrink-0"
-                      />
+                      {resolveProductImage(p) ? (
+                        <img
+                          src={resolveProductImage(p)}
+                          alt={p.name}
+                          className="w-16 h-16 rounded-2xl object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+                          <Package size={22} className="text-emerald-700/40" />
+                        </div>
+                      )}
                       <div className="min-w-0 flex-1">
                         <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">
                           -{pct}% OFF
@@ -2478,33 +2562,40 @@ export default function EcommerceStoreAdminPage() {
 
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-700">Foto do Produto</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={prodImageUrl}
-                    onChange={(e) => setProdImageUrl(e.target.value)}
-                    placeholder="URL da foto ou clique em Enviar Foto..."
-                    className="flex-1 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
-                  />
-                  <label className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[#0B5D2E] text-xs font-bold cursor-pointer flex items-center gap-1">
-                    <Upload size={13} /> Enviar Foto
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload(e, setProdImageUrl)} />
-                  </label>
-                </div>
-                <div className="flex gap-1.5 overflow-x-auto pb-1">
-                  {STORE_RURAL_PRESETS.map((pr) => (
-                    <button
-                      key={pr.url}
-                      type="button"
-                      onClick={() => setProdImageUrl(pr.url)}
-                      className={`shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-xl border text-[10px] font-bold cursor-pointer ${
-                        prodImageUrl === pr.url ? "border-[#0B5D2E] bg-emerald-50" : "border-slate-200"
-                      }`}
-                    >
-                      <img src={pr.url} alt={pr.label} className="w-5 h-5 rounded object-cover" />
-                      <span>{pr.label}</span>
-                    </button>
-                  ))}
+                <div className="flex items-center gap-3">
+                  {prodImageUrl ? (
+                    <img
+                      src={prodImageUrl}
+                      alt={prodName || "Prévia"}
+                      className="w-14 h-14 rounded-xl object-cover border border-emerald-200 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+                      <Package size={20} className="text-emerald-700/40" />
+                    </div>
+                  )}
+                  <div className="flex-1 flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={prodImageUrl}
+                      onChange={(e) => setProdImageUrl(e.target.value)}
+                      placeholder="URL da foto ou clique em Enviar Foto..."
+                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
+                    />
+                    <label className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[#0B5D2E] text-xs font-bold cursor-pointer flex items-center gap-1">
+                      <Upload size={13} /> Enviar Foto
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => handleFileUpload(e, setProdImageUrl)} />
+                    </label>
+                    {prodImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setProdImageUrl("")}
+                        className="px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs font-bold cursor-pointer"
+                      >
+                        Remover Foto
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -2651,7 +2742,13 @@ export default function EcommerceStoreAdminPage() {
                 .map((p) => (
                   <div key={p.id} className="flex items-center justify-between p-2.5 rounded-xl border border-emerald-100 bg-[#f4f8f4] text-xs">
                     <div className="flex items-center gap-2.5">
-                      <img src={resolveProductImage(p)} alt={p.name} className="w-9 h-9 rounded-lg object-cover" />
+                      {resolveProductImage(p) ? (
+                        <img src={resolveProductImage(p)} alt={p.name} className="w-9 h-9 rounded-lg object-cover" />
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg bg-white border border-emerald-100 flex items-center justify-center">
+                          <Package size={14} className="text-emerald-700/40" />
+                        </div>
+                      )}
                       <div>
                         <div className="font-bold text-slate-900">{p.name}</div>
                         <div className="text-[11px] font-mono text-[#0B5D2E]">R$ {fmtBRL(p.price)}</div>

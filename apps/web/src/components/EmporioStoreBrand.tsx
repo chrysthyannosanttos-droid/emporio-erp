@@ -93,31 +93,9 @@ export const STORE_RURAL_PRESETS = [
   { label: "Bolos & Biscoitos", url: "/emporio-store/cat-bolos.jpg" },
 ];
 
-export function resolveCategoryImage(name?: string | null, imageUrl?: string | null): string {
+export function resolveCategoryImage(_name?: string | null, imageUrl?: string | null): string {
   if (imageUrl && imageUrl.trim()) return imageUrl.trim();
-  const n = (name || "").toLowerCase();
-  if (n.includes("doce") || n.includes("goiab") || n.includes("geleia") || n.includes("cocada")) {
-    return "/emporio-store/cat-doces.jpg";
-  }
-  if (n.includes("galinha") || n.includes("frango") || n.includes("carne") || n.includes("caipira")) {
-    return "/emporio-store/cat-galinha.jpg";
-  }
-  if (n.includes("queijo") || n.includes("frio") || n.includes("latic") || n.includes("nata") || n.includes("coalho")) {
-    return "/emporio-store/cat-queijos.jpg";
-  }
-  if (n.includes("rapadura") || n.includes("cana")) {
-    return "/emporio-store/cat-rapadura.jpg";
-  }
-  if (n.includes("mel") || n.includes("abelha") || n.includes("outro") || n.includes("café") || n.includes("cafe")) {
-    return "/emporio-store/cat-mel.jpg";
-  }
-  if (n.includes("ovo")) {
-    return "/emporio-store/cat-ovos.jpg";
-  }
-  if (n.includes("bolo") || n.includes("biscoito") || n.includes("pão") || n.includes("pao") || n.includes("lanche")) {
-    return "/emporio-store/cat-bolos.jpg";
-  }
-  return "/emporio-store/cat-doces.jpg";
+  return "";
 }
 
 export function resolveProductImage(product: {
@@ -126,29 +104,7 @@ export function resolveProductImage(product: {
   category?: { name?: string | null; imageUrl?: string | null } | null;
 }): string {
   if (product.imageUrl && product.imageUrl.trim()) return product.imageUrl.trim();
-  const n = (product.name || "").toLowerCase();
-  if (n.includes("queijo") || n.includes("requeij") || n.includes("nata") || n.includes("coalho") || n.includes("manteiga")) {
-    return "/emporio-store/cat-queijos.jpg";
-  }
-  if (n.includes("galinha") || n.includes("frango") || n.includes("carne") || n.includes("charque") || n.includes("sol")) {
-    return "/emporio-store/cat-galinha.jpg";
-  }
-  if (n.includes("ovo")) {
-    return "/emporio-store/cat-ovos.jpg";
-  }
-  if (n.includes("rapadura")) {
-    return "/emporio-store/cat-rapadura.jpg";
-  }
-  if (n.includes("mel ") || n.includes("mel de") || n.startsWith("mel")) {
-    return "/emporio-store/cat-mel.jpg";
-  }
-  if (n.includes("bolo") || n.includes("biscoito") || n.includes("broa") || n.includes("rosquinha")) {
-    return "/emporio-store/cat-bolos.jpg";
-  }
-  if (n.includes("doce") || n.includes("goiab") || n.includes("bananada") || n.includes("cocada") || n.includes("geleia")) {
-    return "/emporio-store/cat-doces.jpg";
-  }
-  return resolveCategoryImage(product.category?.name, product.category?.imageUrl);
+  return "";
 }
 
 export function resizeImageFileToDataUrl(file: File, maxDim = 720): Promise<string> {

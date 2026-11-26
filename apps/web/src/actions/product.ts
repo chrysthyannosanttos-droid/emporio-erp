@@ -6,6 +6,7 @@ import { getSession } from "@/lib/session";
 import { standardizeProductName } from "@/lib/product-name-standardizer";
 import { resolveActiveCompany } from "@/lib/tenant";
 import { computeEffectiveStock } from "@/lib/stockDeduction";
+import { isProductEligibleForStore } from "@/lib/storeEligibility";
 
 async function getOrCreateCompany() {
   let company = await resolveActiveCompany();
@@ -358,7 +359,26 @@ export async function createProduct(
     const isRawMaterial = r.bool("isRawMaterial");
     const isFinishedGood = r.bool("isFinishedGood");
     const isPackaging = r.bool("isPackaging");
-    const showInDigitalMenu = r.bool("showInDigitalMenu");
+    let showInDigitalMenu = r.bool("showInDigitalMenu");
+    if (showInDigitalMenu) {
+      const cat = categoryId
+        ? await prisma.category.findFirst({
+            where: { id: categoryId, companyId },
+            select: { name: true },
+          })
+        : null;
+      if (
+        !isProductEligibleForStore({
+          active: true,
+          isRawMaterial,
+          isPackaging,
+          name,
+          category: cat,
+        })
+      ) {
+        showInDigitalMenu = false;
+      }
+    }
     const minStock = r.num("minStock", 0);
     const maxStock = r.optNum("maxStock");
     const leadTimeDays = r.int("leadTimeDays", 0);
@@ -580,6 +600,34 @@ export async function updateProduct(
     if (r.has("isPackaging")) updateData.isPackaging = r.bool("isPackaging");
     if (r.has("showInDigitalMenu")) updateData.showInDigitalMenu = r.bool("showInDigitalMenu");
     if (r.has("active")) updateData.active = r.bool("active");
+
+    const nextActive = r.has("active") ? Boolean(updateData.active) : existingProduct.active;
+    const nextRaw = r.has("isRawMaterial") ? Boolean(updateData.isRawMaterial) : existingProduct.isRawMaterial;
+    const nextPkg = r.has("isPackaging") ? Boolean(updateData.isPackaging) : existingProduct.isPackaging;
+    const nextShow = r.has("showInDigitalMenu")
+      ? Boolean(updateData.showInDigitalMenu)
+      : existingProduct.showInDigitalMenu;
+
+    if (nextShow) {
+      const targetCatId = categoryId || null;
+      const cat = targetCatId
+        ? await prisma.category.findFirst({
+            where: { id: targetCatId, companyId },
+            select: { name: true },
+          })
+        : null;
+      if (
+        !isProductEligibleForStore({
+          active: nextActive,
+          isRawMaterial: nextRaw,
+          isPackaging: nextPkg,
+          name,
+          category: cat,
+        })
+      ) {
+        updateData.showInDigitalMenu = false;
+      }
+    }
 
     if (r.has("sku")) updateData.sku = r.optStr("sku");
     if (r.has("brand")) updateData.brand = r.optStr("brand");
