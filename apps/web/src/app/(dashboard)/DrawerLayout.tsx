@@ -22,6 +22,7 @@ import { ConcurrentSessionWatcher } from "@/components/ConcurrentSessionWatcher"
 import { DemoTourGuide } from "@/components/DemoTourGuide";
 import { GlobalTabActionModal } from "@/components/GlobalTabActionModal";
 import { DigitalMenuOrderNotifier } from "@/components/DigitalMenuOrderNotifier";
+import { TaskNotifier } from "@/components/TaskNotifier";
 
 interface DrawerLayoutProps {
   children: React.ReactNode;
@@ -80,6 +81,7 @@ const ROUTE_DEFINITIONS: Record<string, { title: string; iconName: string }> = {
   "/reports": { title: "Relatórios & BI", iconName: "FileText" },
   "/guide": { title: "Guia & Demonstração", iconName: "BookOpen" },
   "/pops": { title: "POPs & Manuais", iconName: "BookOpen" },
+  "/tasks": { title: "Tarefas & Agenda", iconName: "Calendar" },
   "/settings/terminals": { title: "Terminais PDV", iconName: "Monitor" },
   "/settings/pdv-screensaver": { title: "Descanso de Tela PDV", iconName: "Monitor" },
   "/settings/modules": { title: "Lojas & Módulos", iconName: "Building2" },
@@ -490,8 +492,9 @@ export function DrawerLayout({
             },
             {
               key: "manuais",
-              title: "Manuais & POPs",
+              title: "Manuais & Tarefas",
               items: [
+                { href: "/tasks", icon: <Calendar size={15} />, label: "Tarefas & Agenda", active: Boolean(pathname?.startsWith("/tasks")) },
                 { href: "/pops", icon: <BookOpen size={15} />, label: "POPs & Manuais (Todos)", active: Boolean(pathname?.startsWith("/pops")) },
               ],
             },
@@ -624,7 +627,7 @@ export function DrawerLayout({
   );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#f5f8ff] text-gray-800 font-sans">
+    <div className="flex h-screen w-screen overflow-hidden bg-[#f5f8ff] text-gray-800 font-sans print:h-auto print:w-auto print:overflow-visible print:block">
       {/* Backdrop da Gaveta */}
       {isOpen && !isPinned && (
         <div
@@ -872,6 +875,7 @@ export function DrawerLayout({
       {/* Tour Interativo do Sistema e Apresentação */}
       <DemoTourGuide isDemoUser={userName.toLowerCase().includes("demonstrativo")} />
       <DigitalMenuOrderNotifier />
+      <TaskNotifier />
 
       {/* Ação Rápida Global de Editar / Excluir da Aba Atual */}
       {globalActionMode && (

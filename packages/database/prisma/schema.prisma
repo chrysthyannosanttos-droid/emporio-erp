@@ -1941,3 +1941,34 @@ model PaymentGatewayConfig {
   @@unique([companyId, provider])
   @@map("payment_gateway_configs")
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TAREFAS & AGENDA INTERNA (GERÊNCIA -> EQUIPE COM LEMBRETES)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model StaffTask {
+  id              String    @id @default(uuid())
+  companyId       String
+  title           String
+  description     String?
+  priority        String    @default("NORMAL") // "NORMAL" | "IMPORTANT" | "URGENT"
+  status          String    @default("PENDING") // "PENDING" | "IN_PROGRESS" | "DONE"
+  recurrence      String    @default("NONE") // "NONE" | "DAILY" | "WEEKLY" | "MONTHLY"
+  dueAt           DateTime
+  remindAt        DateTime
+  assignedToId    String?   // null = Todos os usuários da empresa
+  assignedToName  String?
+  createdById     String
+  createdByName   String
+  startedAt       DateTime?
+  completedAt     DateTime?
+  completedById   String?
+  completedByName String?
+  completionNote  String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([companyId, dueAt])
+  @@index([companyId, assignedToId, status])
+  @@map("staff_tasks")
+}

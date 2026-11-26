@@ -17,6 +17,7 @@ import {
   Receipt,
   Clock,
   RefreshCw,
+  Printer,
 } from "lucide-react";
 import {
   getExpirationsWorkspace,
@@ -232,7 +233,7 @@ export default function ExpirationsPage() {
             Controle por faixas de validade, queima promocional no PDV e baixa real de vencidos como avaria com recibo.
           </p>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap print:hidden">
           <button
             type="button"
             onClick={() => loadWorkspace()}
@@ -246,6 +247,13 @@ export default function ExpirationsPage() {
             className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 transition-all shadow-md shadow-indigo-500/20 text-xs"
           >
             <Plus size={16} /> Lançar Validade / Lote
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 transition-all shadow-md text-xs cursor-pointer"
+          >
+            <Printer size={16} /> Imprimir / PDF
           </button>
           <button
             type="button"

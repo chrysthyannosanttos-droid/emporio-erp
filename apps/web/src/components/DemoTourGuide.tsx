@@ -161,7 +161,7 @@ export function DemoTourGuide({ isDemoUser = false }: { isDemoUser?: boolean }) 
   return (
     <>
       {/* Botão Flutuante Permanente de Tour (sempre disponível para o usuário demonstrativo ou qualquer um) */}
-      <div className="fixed bottom-5 right-5 z-40 flex items-center gap-2">
+      <div className="fixed bottom-5 right-5 z-40 flex items-center gap-2 print:hidden">
         <button
           onClick={() => {
             setIsOpen(true);

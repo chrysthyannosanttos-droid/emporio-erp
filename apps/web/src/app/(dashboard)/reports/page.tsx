@@ -808,8 +808,8 @@ export default function ReportsPage() {
         </div>
       )}
 
-      {/* ── NAVEGAÇÃO DOS 8 RELATÓRIOS PRINCIPAIS ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 print:hidden">
+      {/* ── NAVEGAÇÃO COMPACTA DOS RELATÓRIOS ── */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 print:hidden">
         {[
           {
             id: "dre-comparativo" as const,
@@ -902,30 +902,23 @@ export default function ReportsPage() {
               key={card.id}
               type="button"
               onClick={() => setActiveTab(card.id)}
-              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+              className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 min-w-0 ${
                 active
-                  ? "bg-blue-600 text-white border-blue-700 shadow-md shadow-blue-500/20"
+                  ? "bg-blue-600 text-white border-blue-700 shadow-sm shadow-blue-500/20"
                   : "bg-white text-gray-800 border-gray-200 hover:border-blue-300"
               }`}
             >
-              <div className="flex items-center justify-between mb-2">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                    active ? "bg-white/20 text-white" : "bg-blue-50 text-blue-600"
-                  }`}
-                >
-                  {card.icon}
-                </div>
-                {active && (
-                  <span className="text-[10px] font-black uppercase bg-white/20 px-2 py-0.5 rounded-full">
-                    Ativo
-                  </span>
-                )}
+              <div
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  active ? "bg-white/20 text-white" : "bg-blue-50 text-blue-600"
+                }`}
+              >
+                {card.icon}
               </div>
-              <div>
-                <div className="text-xs font-black leading-snug">{card.title}</div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-black leading-tight truncate">{card.title}</div>
                 <div
-                  className={`text-[11px] mt-0.5 font-medium ${
+                  className={`text-[10px] mt-0.5 font-medium truncate ${
                     active ? "text-blue-100" : "text-gray-500"
                   }`}
                 >
@@ -2571,13 +2564,21 @@ export default function ReportsPage() {
                   Relatório de Controle de Vencimentos
                 </h2>
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap print:hidden">
                 <Link
                   href="/expirations"
-                  className="px-3.5 py-2 bg-white/15 hover:bg-white/25 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white border-2 border-white/80 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-lg shadow-black/25 transition-all hover:scale-[1.02]"
                 >
+                  <CalendarClock size={14} className="text-amber-300" />
                   Abrir Painel de Ações
                 </Link>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 bg-white/95 hover:bg-white text-orange-950 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <Printer size={14} /> Imprimir / PDF
+                </button>
                 <button
                   type="button"
                   onClick={() =>
