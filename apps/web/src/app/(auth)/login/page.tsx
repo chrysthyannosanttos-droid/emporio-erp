@@ -10,6 +10,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [selectedCompanyId, setSelectedCompanyId] = useState("auto");
   const [tenantBrand, setTenantBrand] = useState<{
     companyName: string | null;
     companySlug: string | null;
@@ -335,7 +336,32 @@ export default function LoginPage() {
           onSubmit={handleSubmit}
           style={{ display: "flex", flexDirection: "column", gap: 18 }}
         >
-          <input type="hidden" name="companyId" value={tenantBrand.companyId || "auto"} />
+          <input
+            type="hidden"
+            name="companyId"
+            value={tenantBrand.companyId || selectedCompanyId || "auto"}
+          />
+
+          {!tenantBrand.companyId && !tenantBrand.isMasterHost && tenantBrand.companies.length > 1 && (
+            <div>
+              <select
+                value={selectedCompanyId}
+                onChange={(e) => setSelectedCompanyId(e.target.value)}
+                aria-label="Selecionar empresa"
+                className="cyber-input"
+                style={{ paddingLeft: 14, cursor: "pointer" }}
+              >
+                <option value="auto" style={{ background: "#091529", color: "#e2eaf3" }}>
+                  Empresa automática (pelo usuário)
+                </option>
+                {tenantBrand.companies.map((c) => (
+                  <option key={c.id} value={c.id} style={{ background: "#091529", color: "#e2eaf3" }}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Campo Usuário */}
           <div style={{ position: "relative" }}>

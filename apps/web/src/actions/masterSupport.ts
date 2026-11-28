@@ -4,6 +4,7 @@ import { prisma } from "@emporio/database";
 import { getSession, createSession, type SessionPayload } from "@/lib/session";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import dns from "node:dns/promises";
 import bcrypt from "bcryptjs";
 import { seedSupermarketRolesAndPermissions } from "./roles";
 
@@ -240,7 +241,20 @@ export async function switchSupportToTenant(companyId: string) {
     const host = hdrs.get("x-forwarded-host") || hdrs.get("host") || "";
     let redirectUrl = "/";
     if (host.includes("cybertechapp.com.br") && company.slug) {
-      redirectUrl = `https://${company.slug}.cybertechapp.com.br/`;
+      const targetDomain = `${company.slug}.cybertechapp.com.br`;
+      let subdomainResolvable = false;
+      try {
+        await Promise.race([
+          dns.lookup(targetDomain),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("DNS timeout")), 1200)),
+        ]);
+        subdomainResolvable = true;
+      } catch {
+        subdomainResolvable = false;
+      }
+      redirectUrl = subdomainResolvable
+        ? `https://${targetDomain}/`
+        : "https://cybertechapp.com.br/";
     }
 
     return {
