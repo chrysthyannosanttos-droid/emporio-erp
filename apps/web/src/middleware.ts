@@ -75,6 +75,12 @@ export async function middleware(request: NextRequest) {
   // Se o colaborador for operador de caixa dedicado e acessar a raiz ou dashboard, vai direto pro PDV
   const roleUpper = (session.role || "").trim().toUpperCase();
   const isCashier = roleUpper === "OPERATOR" || roleUpper === "CASHIER";
+  const canAccessPdv = ["ADMIN", "MANAGER", "SUPERVISOR", "OPERATOR", "CASHIER"].includes(roleUpper);
+
+  // Usuários estritamente administrativos (ex: FINANCIAL, STOCKIST) não devem abrir o PDV
+  if (pathname.startsWith("/pdv") && !canAccessPdv) {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
 
   // Bloqueia Configurações e Suporte/Migração para usuários que não são ADMIN
   if (

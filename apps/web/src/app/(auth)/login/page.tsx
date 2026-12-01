@@ -58,7 +58,13 @@ export default function LoginPage() {
     if (res?.success) {
       const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
       const callbackUrl = params?.get("callbackUrl");
-      window.location.href = callbackUrl || res.redirectUrl || "/";
+      // Se o usuário não tem destino PDV (res.redirectUrl === "/"), ignora callbackUrl="/pdv"
+      // para não jogar perfis administrativos (ex: Financeiro) no caixa por causa de sessão anterior.
+      const safeCallback =
+        callbackUrl && callbackUrl.startsWith("/pdv") && res.redirectUrl && !res.redirectUrl.startsWith("/pdv")
+          ? null
+          : callbackUrl;
+      window.location.href = safeCallback || res.redirectUrl || "/";
     } else if (res?.error) {
       setError(res.error);
       setLoading(false);

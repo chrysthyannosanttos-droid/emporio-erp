@@ -424,7 +424,10 @@ export function DrawerLayout({
               key: "vendas",
               title: "Vendas & Atendimento",
               items: [
-                hasModule("PDV") && { href: "/pdv", icon: <Store size={15} />, label: "PDV Caixa", active: pathname === "/pdv" },
+                hasModule("PDV") &&
+                  ["ADMIN", "MANAGER", "SUPERVISOR", "OPERATOR", "CASHIER"].includes(
+                    (userRole || "").trim().toUpperCase()
+                  ) && { href: "/pdv", icon: <Store size={15} />, label: "PDV Caixa", active: pathname === "/pdv" },
                 hasModule("PDV") && canMobilePdv && { href: "/pdv/mobile", icon: <Smartphone size={15} />, label: "PDV Mobile", active: pathname === "/pdv/mobile" },
                 { href: "/sales", icon: <ShoppingBag size={15} />, label: "Vendas", active: pathname === "/sales" },
                 { href: "/vendas-diretas", icon: <Receipt size={15} />, label: "Venda Direta", active: Boolean(pathname?.startsWith("/vendas-diretas")) },
