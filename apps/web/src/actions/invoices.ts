@@ -8,6 +8,8 @@ import { getSession } from "@/lib/session";
 import { resolveActiveCompany } from "@/lib/tenant";
 import bundledRadarInvoices from "@/data/real_radar_invoices.json";
 import { sendSefazManifestacao, querySefazDistribuicaoDFe, querySefazByAccessKey } from "@/lib/sefazClient";
+import { acquireAdvisoryLock, buildDocumentVariants, normalizeDigits, normalizeText } from "@/lib/dedup";
+import { extractRtcItemFromDetXml, extractRtcTotalsFromXml } from "@/lib/nfeRtc2025";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type NFeItem = {
@@ -150,19 +152,63 @@ export async function confirmStockEntry(data: {
     return { error: "Sessão inválida" };
   }
 
+  const companyId = session.companyId;
   try {
-    // 1. Find or create supplier
-    let supplier = await prisma.supplier.findFirst({
-      where: { companyId: session.companyId, document: data.supplierCnpj }
-    });
-    if (!supplier && data.supplierName) {
-      supplier = await prisma.supplier.create({
-        data: {
-          companyId: session.companyId,
-          name: data.supplierName,
-          document: data.supplierCnpj,
+    // 1. Find or create supplier (com trava transacional + normalização de CNPJ/nome)
+    const supplierDocVariants = buildDocumentVariants(data.supplierCnpj);
+    const supplierDocDigits = normalizeDigits(data.supplierCnpj);
+    const supplierNormName = normalizeText(data.supplierName);
+    const supplierLockKey = `supplier:${companyId}:${supplierDocDigits || supplierNormName}`;
+
+    const supplier = await prisma.$transaction(async (tx) => {
+      await acquireAdvisoryLock(tx, supplierLockKey);
+
+      let found =
+        supplierDocVariants.length > 0
+          ? await tx.supplier.findFirst({
+            where: { companyId, document: { in: supplierDocVariants } },
+          })
+          : null;
+
+      if (!found && supplierNormName) {
+        const allSups = await tx.supplier.findMany({
+          where: { companyId },
+          select: { id: true, name: true, document: true },
+        });
+        const match = allSups.find((s) => normalizeText(s.name) === supplierNormName);
+        if (match) {
+          found = await tx.supplier.findUnique({ where: { id: match.id } });
         }
+      }
+
+      if (!found && data.supplierName) {
+        found = await tx.supplier.create({
+          data: {
+            companyId,
+            name: data.supplierName.trim(),
+            document: data.supplierCnpj?.trim() || null,
+          },
+        });
+      }
+      return found;
+    });
+
+    // Evitar duplicidade de entrada da mesma NF-e
+    const cleanInvoiceNum = (data.invoiceNum || "").trim();
+    if (cleanInvoiceNum && supplier?.id) {
+      const existingEntry = await prisma.stockEntry.findFirst({
+        where: {
+          companyId,
+          supplierId: supplier.id,
+          invoiceNum: cleanInvoiceNum,
+        },
+        select: { id: true },
       });
+      if (existingEntry) {
+        return {
+          error: `A nota fiscal nº ${cleanInvoiceNum} deste fornecedor já foi lançada no estoque (duplicidade evitada).`,
+        };
+      }
     }
 
     // 2. Obter COI e Categorias para classificação inteligente
@@ -517,16 +563,16 @@ export async function matchProducts(items: Array<{ barcode: string | null; name:
 
     const serializedMatch = found
       ? {
-          id: found.id,
-          name: found.name,
-          barcode: found.barcode,
-          price: Number(found.price || 0),
-          cost: Number(found.cost || 0),
-          unit: found.unit || "UN",
-          unitPurchase: found.unitPurchase || null,
-          unitSale: found.unitSale || found.unit || "UN",
-          unitConvFactor: Number(found.unitConvFactor || 1),
-        }
+        id: found.id,
+        name: found.name,
+        barcode: found.barcode,
+        price: Number(found.price || 0),
+        cost: Number(found.cost || 0),
+        unit: found.unit || "UN",
+        unitPurchase: found.unitPurchase || null,
+        unitSale: found.unitSale || found.unit || "UN",
+        unitConvFactor: Number(found.unitConvFactor || 1),
+      }
       : null;
 
     return { idx, match: serializedMatch };
@@ -550,6 +596,10 @@ export type RadarInvoice = {
   supplierAddress?: string;
   totalAmount: number;
   totalIcms?: number;
+  totalIbs?: number;
+  totalCbs?: number;
+  totalIs?: number;
+  hasRtcTags?: boolean;
   statusManifest: "CIENCIA_EMITIDA" | "CONFIRMADA" | "AGUARDANDO_MANIFESTACAO" | "DESCONHECIDA" | "RECUSADA";
   manifestJustificativa?: string | null;
   manifestProtocolo?: string | null;
@@ -568,6 +618,11 @@ export type RadarInvoice = {
     barcode: string | null;
     ncm: string | null;
     cfop?: string | null;
+    cstIbsCbs?: string | null;
+    cClassTrib?: string | null;
+    ibsRate?: number;
+    cbsRate?: number;
+    isRate?: number;
   }>;
 };
 
@@ -603,9 +658,9 @@ export async function getRadarInvoices(): Promise<{ invoices: RadarInvoice[]; la
   // Busca se já tem entradas salvas com essas chaves para marcar imported
   const existingEntries = companyId
     ? await prisma.stockEntry.findMany({
-        where: { companyId },
-        select: { invoiceNum: true }
-      })
+      where: { companyId },
+      select: { invoiceNum: true }
+    })
     : [];
 
   const importedNums = new Set(existingEntries.map(e => e.invoiceNum));
@@ -627,7 +682,7 @@ export async function getRadarInvoices(): Promise<{ invoices: RadarInvoice[]; la
           }
         })
         .filter(Boolean) as RadarInvoice[];
-    } catch {}
+    } catch { }
   }
 
   // Lê o cache oficial dos XMLs ou diretamente da pasta oficial do CNPJ
@@ -816,7 +871,7 @@ export async function manifestDFe(
         if (sefazRes?.xMotivo) {
           sefazMotivo = ` [${sefazRes.cStat} - ${sefazRes.xMotivo}]`;
         }
-      } catch {}
+      } catch { }
     }
 
     revalidatePath("/invoices");
@@ -872,7 +927,7 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
         if (fiscal.emitterEndpoint && fiscal.emitterEndpoint.startsWith("{")) {
           meta = JSON.parse(fiscal.emitterEndpoint);
         }
-      } catch {}
+      } catch { }
       meta.lastNsu = "000000000000000";
       await prisma.fiscalConfig.update({
         where: { companyId: company.id },
@@ -908,7 +963,7 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
         if (Array.isArray(parsed?.itemsPreview) && parsed.itemsPreview.length > 0) {
           dbExistingFullKeys.add(row.accessKey);
         }
-      } catch {}
+      } catch { }
     }
 
     // Carregar cache atual (somente para ambientes locais com FS gravável)
@@ -924,7 +979,7 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
         targetPath = cp;
         try {
           cachedList = JSON.parse(fs.readFileSync(cp, "utf-8"));
-        } catch {}
+        } catch { }
         break;
       }
     }
@@ -967,6 +1022,7 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
 
         const vNF = parseFloat((doc.xml.match(/<vNF>(.*?)<\/vNF>/) || [])[1] || "0");
         const vICMS = parseFloat((doc.xml.match(/<vICMS>(.*?)<\/vICMS>/) || [])[1] || "0");
+        const rtcTotals = extractRtcTotalsFromXml(doc.xml);
 
         const detRegex = /<det\s+nItem="(\d+)">([\s\S]*?)<\/det>/g;
         let dMatch;
@@ -983,8 +1039,23 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
           if (barcode === "SEM GTIN" || (barcode && barcode.length < 8)) barcode = null;
           const ncm = (b.match(/<NCM>(.*?)<\/NCM>/) || [])[1] || null;
           const cfop = (b.match(/<CFOP>(.*?)<\/CFOP>/) || [])[1] || null;
+          const rtcItem = extractRtcItemFromDetXml(b);
 
-          itemsPreview.push({ name, quantity: qty, unit, unitCost, totalCost, barcode, ncm, cfop });
+          itemsPreview.push({
+            name,
+            quantity: qty,
+            unit,
+            unitCost,
+            totalCost,
+            barcode,
+            ncm,
+            cfop,
+            cstIbsCbs: rtcItem.cstIbsCbs,
+            cClassTrib: rtcItem.cClassTrib,
+            ibsRate: Number((rtcItem.pIBSUF + rtcItem.pIBSMun).toFixed(4)),
+            cbsRate: rtcItem.pCBS,
+            isRate: rtcItem.pIS,
+          });
         }
 
         // Se já existe no banco com XML completo e o novo veio só resumo, preserva o completo
@@ -999,8 +1070,12 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
           supplierName,
           supplierCnpj,
           supplierIe,
-          totalAmount: vNF,
+          totalAmount: rtcTotals.vNFTot && rtcTotals.vNFTot > vNF ? rtcTotals.vNFTot : vNF,
           totalIcms: vICMS,
+          totalIbs: rtcTotals.vIBS,
+          totalCbs: rtcTotals.vCBS,
+          totalIs: rtcTotals.vIS,
+          hasRtcTags: rtcTotals.hasRtcTags,
           statusManifest: isResumo && itemsPreview.length === 0 ? "AGUARDANDO_MANIFESTACAO" : "CIENCIA_EMITIDA",
           xmlAvailable: !isResumo || itemsPreview.length > 0,
           imported: false,
@@ -1035,7 +1110,7 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
     if (newDocsCount > 0) {
       try {
         fs.writeFileSync(targetPath, JSON.stringify(cachedList, null, 2), "utf-8");
-      } catch {}
+      } catch { }
     }
 
     // Atualizar lastNsu no emitterEndpoint se avançou
@@ -1050,7 +1125,7 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
           where: { companyId: company.id },
           data: { emitterEndpoint: JSON.stringify(meta) },
         });
-      } catch {}
+      } catch { }
     }
 
     revalidatePath("/invoices");
@@ -1145,7 +1220,7 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
             },
           };
         }
-      } catch {}
+      } catch { }
     }
 
     // 2. Consulta fornecedor pelo CNPJ no banco local

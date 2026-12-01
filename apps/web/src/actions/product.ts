@@ -7,6 +7,7 @@ import { standardizeProductName } from "@/lib/product-name-standardizer";
 import { resolveActiveCompany } from "@/lib/tenant";
 import { computeEffectiveStock } from "@/lib/stockDeduction";
 import { isProductEligibleForStore } from "@/lib/storeEligibility";
+import { acquireAdvisoryLock, normalizeText } from "@/lib/dedup";
 
 async function getOrCreateCompany() {
   let company = await resolveActiveCompany();
@@ -270,8 +271,14 @@ export async function createProduct(
     const ipiRate = r.num("ipiRate", 0);
     const fecoepRate = r.num("fecoepRate", 0);
     const ibsRate = r.num("ibsRate", 0);
+    const ibsUfRate = r.num("ibsUfRate", 0);
+    const ibsMunRate = r.num("ibsMunRate", 0);
     const cbsRate = r.num("cbsRate", 0);
     const isRate = r.num("isRate", 0);
+    const cstIbsCbs = r.optStr("cstIbsCbs");
+    const cClassTrib = r.optStr("cClassTrib");
+    const cstIs = r.optStr("cstIs");
+    const cClassTribIs = r.optStr("cClassTribIs");
     // Entrada (compra)
     const cfopIn = r.optStr("cfopIn");
     const cstIn = r.optStr("cstIn");
@@ -322,6 +329,27 @@ export async function createProduct(
       });
       if (existingWithCode) {
         existingProductId = existingWithCode.id;
+      }
+    }
+
+    if (!existingProductId) {
+      const normProdName = normalizeText(name);
+      const companyProducts = await prisma.product.findMany({
+        where: { companyId },
+        select: { id: true, name: true, createdAt: true },
+      });
+      const fiveMinAgo = Date.now() - 5 * 60 * 1000;
+      const dupProd = companyProducts.find(
+        (p) =>
+          normalizeText(p.name) === normProdName &&
+          (Boolean(cleanBarcode) === false && Boolean(internalCode) === false
+            ? true
+            : new Date(p.createdAt).getTime() >= fiveMinAgo)
+      );
+      if (dupProd) {
+        return {
+          error: `Já existe um produto cadastrado com o nome "${dupProd.name}". Duplicidade evitada.`,
+        };
       }
     }
 
@@ -408,8 +436,14 @@ export async function createProduct(
       ipiRate,
       fecoepRate,
       ibsRate,
+      ibsUfRate,
+      ibsMunRate,
       cbsRate,
       isRate,
+      cstIbsCbs,
+      cClassTrib,
+      cstIs,
+      cClassTribIs,
       cfopIn: cfopIn || null,
       cstIn: cstIn || null,
       icmsRateIn,
@@ -663,8 +697,14 @@ export async function updateProduct(
     if (r.has("cstIpi")) updateData.cstIpi = r.optStr("cstIpi");
     if (r.has("ipiRate")) updateData.ipiRate = r.num("ipiRate", 0);
     if (r.has("ibsRate")) updateData.ibsRate = r.num("ibsRate", 0);
+    if (r.has("ibsUfRate")) updateData.ibsUfRate = r.num("ibsUfRate", 0);
+    if (r.has("ibsMunRate")) updateData.ibsMunRate = r.num("ibsMunRate", 0);
     if (r.has("cbsRate")) updateData.cbsRate = r.num("cbsRate", 0);
     if (r.has("isRate")) updateData.isRate = r.num("isRate", 0);
+    if (r.has("cstIbsCbs")) updateData.cstIbsCbs = r.optStr("cstIbsCbs");
+    if (r.has("cClassTrib")) updateData.cClassTrib = r.optStr("cClassTrib");
+    if (r.has("cstIs")) updateData.cstIs = r.optStr("cstIs");
+    if (r.has("cClassTribIs")) updateData.cClassTribIs = r.optStr("cClassTribIs");
 
     const recipeItems = r.recipeItems();
     const recipeYield = r.recipeYield();

@@ -3,6 +3,13 @@
 import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/session";
+import { logAudit } from "./audit";
+import {
+  acquireAdvisoryLock,
+  buildDocumentVariants,
+  normalizeDigits,
+  normalizeText,
+} from "@/lib/dedup";
 
 function serialize(data: any) {
   if (!data) return null;
@@ -36,30 +43,131 @@ export async function createCustomer(formData: FormData) {
     const creditLimit = Number.isFinite(creditLimitRaw) && creditLimitRaw > 0 ? creditLimitRaw : 0;
     const personType = document && document.replace(/\D/g, "").length > 11 ? "PJ" : "PF";
 
-    if (!name) return { error: "Nome é obrigatório" };
+    const cleanName = (name || "").trim();
+    if (!cleanName) return { error: "Nome é obrigatório" };
 
-    const customer = await prisma.customer.create({
-      data: {
-        name,
-        document,
-        email,
-        phone,
-        address,
-        ie,
-        personType,
-        taxRegime: customerType,
-        creditLimit,
-        creditUsed: 0,
-        companyId,
-      },
+    const cleanDoc = document?.trim() || null;
+    const docDigits = normalizeDigits(cleanDoc);
+    const docVariants = buildDocumentVariants(cleanDoc);
+    const phoneDigits = normalizeDigits(phone);
+    const normName = normalizeText(cleanName);
+    const lockKey = `customer:${companyId}:${docDigits || normName}`;
+
+    const outcome = await prisma.$transaction(async (tx) => {
+      await acquireAdvisoryLock(tx, lockKey);
+
+      if (docVariants.length > 0) {
+        const existingByDoc = await tx.customer.findFirst({
+          where: { companyId, document: { in: docVariants } },
+          select: { id: true, name: true },
+        });
+        if (existingByDoc) {
+          return {
+            duplicateError: `Já existe um cliente cadastrado com este CPF/CNPJ: "${existingByDoc.name}".`,
+          };
+        }
+      }
+
+      const recentOrSame = await tx.customer.findMany({
+        where: { companyId },
+        select: { id: true, name: true, phone: true, createdAt: true },
+      });
+      const fiveMinAgo = Date.now() - 5 * 60 * 1000;
+      const dupCustomer = recentOrSame.find((c) => {
+        if (normalizeText(c.name) !== normName) return false;
+        if (phoneDigits && normalizeDigits(c.phone) === phoneDigits) return true;
+        return new Date(c.createdAt).getTime() >= fiveMinAgo;
+      });
+      if (dupCustomer) {
+        return {
+          duplicateError: `Cliente "${dupCustomer.name}" já está cadastrado (duplicidade evitada).`,
+        };
+      }
+
+      const created = await tx.customer.create({
+        data: {
+          name: cleanName,
+          document: cleanDoc,
+          email: email?.trim() || null,
+          phone: phone?.trim() || null,
+          address,
+          ie,
+          personType,
+          taxRegime: customerType,
+          creditLimit,
+          creditUsed: 0,
+          companyId,
+        },
+      });
+      return { customer: created };
     });
+
+    if ("duplicateError" in outcome && outcome.duplicateError) {
+      return { error: outcome.duplicateError };
+    }
 
     revalidatePath("/customers");
     revalidatePath("/reports");
     revalidatePath("/pdv");
-    return { success: true, customer: serialize(customer) };
+    return { success: true, customer: serialize(outcome.customer) };
   } catch (err: any) {
     return { error: err.message || "Erro ao criar cliente" };
+  }
+}
+
+export async function checkCustomerDuplicate(input: {
+  name?: string;
+  document?: string;
+  phone?: string;
+}) {
+  try {
+    const companyId = await resolveCompanyId();
+    if (!companyId) return { duplicate: false };
+
+    const docVariants = buildDocumentVariants(input.document);
+    if (docVariants.length > 0) {
+      const byDoc = await prisma.customer.findFirst({
+        where: { companyId, document: { in: docVariants } },
+        select: { id: true, name: true },
+      });
+      if (byDoc) {
+        return {
+          duplicate: true,
+          message: `O cliente "${byDoc.name}" já tem cadastro com este CPF/CNPJ.`,
+        };
+      }
+    }
+
+    const normName = normalizeText(input.name);
+    const phoneDigits = normalizeDigits(input.phone);
+    if (normName || phoneDigits) {
+      const existing = await prisma.customer.findMany({
+        where: { companyId },
+        select: { id: true, name: true, phone: true },
+      });
+      const byPhone = phoneDigits
+        ? existing.find((c) => normalizeDigits(c.phone) === phoneDigits)
+        : undefined;
+      if (byPhone) {
+        return {
+          duplicate: true,
+          message: `O cliente "${byPhone.name}" já tem cadastro com este telefone.`,
+        };
+      }
+      const byName = normName
+        ? existing.find((c) => normalizeText(c.name) === normName)
+        : undefined;
+      if (byName) {
+        return {
+          duplicate: true,
+          message: `Já existe um cliente cadastrado com o nome "${byName.name}".`,
+        };
+      }
+    }
+
+    return { duplicate: false };
+  } catch {
+    return { duplicate: false };
   }
 }
 
@@ -191,5 +299,111 @@ export async function getCustomersWithStats() {
     return { customers: customersWithStats };
   } catch (err: any) {
     return { error: err.message || "Erro ao buscar estatísticas dos clientes", customers: [] };
+  }
+}
+
+export async function updateCustomer(input: {
+  id: string;
+  name: string;
+  document?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  ie?: string | null;
+  customerType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO";
+  creditLimit?: number;
+}) {
+  try {
+    const companyId = await resolveCompanyId();
+    if (!companyId) return { success: false, error: "Empresa não localizada." };
+
+    const existing = await prisma.customer.findFirst({
+      where: { id: input.id, companyId },
+    });
+    if (!existing) return { success: false, error: "Cliente não encontrado." };
+
+    if (!input.name?.trim()) return { success: false, error: "Nome é obrigatório." };
+
+    const cleanDoc = input.document?.trim() || null;
+    const personType = cleanDoc && cleanDoc.replace(/\D/g, "").length > 11 ? "PJ" : "PF";
+    const creditLimit =
+      input.creditLimit !== undefined && Number.isFinite(Number(input.creditLimit)) && Number(input.creditLimit) >= 0
+        ? Number(input.creditLimit)
+        : Number(existing.creditLimit || 0);
+
+    await prisma.customer.update({
+      where: { id: existing.id },
+      data: {
+        name: input.name.trim(),
+        document: cleanDoc,
+        email: input.email?.trim() || null,
+        phone: input.phone?.trim() || null,
+        address: input.address?.trim() || null,
+        ie: input.ie?.trim() || null,
+        personType,
+        taxRegime: input.customerType,
+        creditLimit,
+      },
+    });
+
+    await logAudit({
+      operation: "CUSTOMER_EDIT",
+      action: "UPDATE",
+      entity: "Customer",
+      entityId: existing.id,
+      oldValue: `${existing.name} (${existing.taxRegime || "CONSUMIDOR_FINAL"})`,
+      newValue: `${input.name.trim()} (${input.customerType})`,
+      companyId,
+    });
+
+    revalidatePath("/customers");
+    revalidatePath("/finance");
+    revalidatePath("/pdv");
+    revalidatePath("/vendas-diretas");
+    revalidatePath("/sales");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao editar cliente." };
+  }
+}
+
+export async function deleteCustomer(customerId: string) {
+  try {
+    const companyId = await resolveCompanyId();
+    if (!companyId) return { success: false, error: "Empresa não localizada." };
+
+    const existing = await prisma.customer.findFirst({
+      where: { id: customerId, companyId },
+    });
+    if (!existing) return { success: false, error: "Cliente não encontrado." };
+
+    await prisma.$transaction(async (tx) => {
+      await tx.sale.updateMany({ where: { customerId: existing.id }, data: { customerId: null } });
+      await tx.order.updateMany({ where: { customerId: existing.id }, data: { customerId: null } });
+      await tx.luckyCoupon.updateMany({ where: { customerId: existing.id }, data: { customerId: null } });
+      await tx.subscription.deleteMany({ where: { customerId: existing.id } });
+      await tx.return.deleteMany({ where: { customerId: existing.id } });
+      await tx.deliveryAddress.deleteMany({ where: { customerId: existing.id } });
+      await tx.customer.delete({ where: { id: existing.id } });
+    });
+
+    await logAudit({
+      operation: "CUSTOMER_DELETE",
+      action: "DELETE",
+      entity: "Customer",
+      entityId: existing.id,
+      oldValue: `${existing.name} (${existing.document || "sem doc"})`,
+      newValue: "DELETED",
+      companyId,
+    });
+
+    revalidatePath("/customers");
+    revalidatePath("/finance");
+    revalidatePath("/pdv");
+    revalidatePath("/vendas-diretas");
+    revalidatePath("/sales");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao excluir cliente." };
   }
 }

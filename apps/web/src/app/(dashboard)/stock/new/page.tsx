@@ -13,6 +13,7 @@ import { standardizeProductName } from "@/lib/product-name-standardizer";
 import { SearchableProductSelect } from "@/components/SearchableProductSelect";
 import { DEFAULT_SCALE_SECTORS, detectScaleSector } from "@/lib/scaleConfig";
 import { getNextScaleCode } from "@/actions/scale";
+import { RTC_CLASS_OPTIONS } from "@/lib/nfeRtc2025";
 
 const inputClass =
   "w-full bg-white border border-gray-300 focus:border-blue-600 focus:ring-1 focus:ring-blue-600 text-gray-900 px-3 py-2 text-sm rounded-xl outline-none font-semibold transition-all placeholder:text-gray-500 shadow-2xs";
@@ -142,10 +143,14 @@ export default function NewProductPage() {
   const [cstIpiIn, setCstIpiIn] = useState("");
   const [ipiRateIn, setIpiRateIn] = useState("");
 
-  // Reforma Tributária
+  // Reforma Tributária (NT 2025.002-RTC)
   const [ibsRate, setIbsRate] = useState("");
+  const [ibsUfRate, setIbsUfRate] = useState("");
+  const [ibsMunRate, setIbsMunRate] = useState("");
   const [cbsRate, setCbsRate] = useState("");
   const [isRate, setIsRate] = useState("");
+  const [cstIbsCbs, setCstIbsCbs] = useState("");
+  const [cClassTrib, setCClassTrib] = useState("");
 
   // Dados Multissetoriais (Logística, Distribuição & Indústria)
   const [sku, setSku] = useState("");
@@ -323,8 +328,12 @@ export default function NewProductPage() {
         setCstIpi(p.cstIpi || "");
         setIpiRate(p.ipiRate != null ? String(p.ipiRate) : "");
         setIbsRate(p.ibsRate != null ? String(p.ibsRate) : "");
+        setIbsUfRate(p.ibsUfRate != null ? String(p.ibsUfRate) : "");
+        setIbsMunRate(p.ibsMunRate != null ? String(p.ibsMunRate) : "");
         setCbsRate(p.cbsRate != null ? String(p.cbsRate) : "");
         setIsRate(p.isRate != null ? String(p.isRate) : "");
+        setCstIbsCbs(p.cstIbsCbs || "");
+        setCClassTrib(p.cClassTrib || "");
         setCfopIn(p.cfopIn || "1102");
         setCstIn(p.cstIn || "");
         setIcmsRateIn(p.icmsRateIn != null ? String(p.icmsRateIn) : "");
@@ -630,8 +639,12 @@ export default function NewProductPage() {
     formData.append("cstIpi", cstIpi);
     formData.append("ipiRate", ipiRate);
     formData.append("ibsRate", ibsRate);
+    formData.append("ibsUfRate", ibsUfRate);
+    formData.append("ibsMunRate", ibsMunRate);
     formData.append("cbsRate", cbsRate);
     formData.append("isRate", isRate);
+    formData.append("cstIbsCbs", cstIbsCbs);
+    formData.append("cClassTrib", cClassTrib);
     // Entrada
     formData.append("cfopIn", cfopIn);
     formData.append("cstIn", cstIn);
@@ -1898,23 +1911,71 @@ export default function NewProductPage() {
             {activeTab === "rates" && (
               <div className="space-y-4">
                 <p className="text-xs text-slate-500 border border-[#c4d5ee] bg-indigo-500/5 rounded-lg px-4 py-3">
-                  Campos relativos à <span className="text-indigo-700 font-bold">Reforma Tributária (EC 132/2023)</span>. Preenchidos automaticamente pela grade tributária quando o NCM do produto estiver configurado.
+                  Campos oficiais da <span className="text-indigo-700 font-bold">Reforma Tributária (NT 2025.002-RTC / LC 214/2025)</span>. Usados na geração das tags <code className="font-mono font-bold">&lt;IBSCBS&gt;</code> e <code className="font-mono font-bold">&lt;IS&gt;</code> da NF-e/NFC-e.
                 </p>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="md:col-span-2">
+                    <label className={labelClass}>Classificação Tributária IBS/CBS (cClassTrib)</label>
+                    <select
+                      value={cClassTrib}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCClassTrib(val);
+                        const opt = RTC_CLASS_OPTIONS.find((o) => o.cClassTrib === val);
+                        if (opt) setCstIbsCbs(opt.cst);
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="">Não informado / Padrão do regime (Simples Nacional)</option>
+                      {RTC_CLASS_OPTIONS.map((opt) => (
+                        <option key={opt.cClassTrib} value={opt.cClassTrib}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass}>CST IBS/CBS (3 dígitos)</label>
+                    <input
+                      type="text"
+                      maxLength={3}
+                      value={cstIbsCbs}
+                      onChange={(e) => setCstIbsCbs(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                      className={inputMonoClass}
+                      placeholder="Ex: 000"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div>
+                    <label className={labelClass}>IBS Estadual - pIBSUF (%)</label>
+                    <input type="number" step="0.01" value={ibsUfRate} onChange={(e) => setIbsUfRate(e.target.value)} className={inputMonoClass} placeholder="0.00" />
+                    <p className="text-[10px] text-slate-600 mt-1">Alíquota UF do IBS</p>
+                  </div>
+                  <div>
+                    <label className={labelClass}>IBS Municipal - pIBSMun (%)</label>
+                    <input type="number" step="0.01" value={ibsMunRate} onChange={(e) => setIbsMunRate(e.target.value)} className={inputMonoClass} placeholder="0.00" />
+                    <p className="text-[10px] text-slate-600 mt-1">Alíquota Municipal do IBS</p>
+                  </div>
+                  <div>
+                    <label className={labelClass}>Alíquota CBS - pCBS (%)</label>
+                    <input type="number" step="0.01" value={cbsRate} onChange={(e) => setCbsRate(e.target.value)} className={inputMonoClass} placeholder="0.00" />
+                    <p className="text-[10px] text-slate-600 mt-1">Contribuição Federal</p>
+                  </div>
+                  <div>
+                    <label className={labelClass}>Imp. Seletivo - pIS (%)</label>
+                    <input type="number" step="0.01" value={isRate} onChange={(e) => setIsRate(e.target.value)} className={inputMonoClass} placeholder="0.00" />
+                    <p className="text-[10px] text-slate-600 mt-1">Imposto Seletivo (IS)</p>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
-                    <label className={labelClass}>Alíquota IBS (%)</label>
+                    <label className={labelClass}>Alíquota IBS Total (%) (Opcional)</label>
                     <input type="number" step="0.01" value={ibsRate} onChange={(e) => setIbsRate(e.target.value)} className={inputMonoClass} placeholder="0.00" />
-                    <p className="text-[10px] text-slate-600 mt-1">Imposto sobre Bens e Serviços</p>
-                  </div>
-                  <div>
-                    <label className={labelClass}>Alíquota CBS (%)</label>
-                    <input type="number" step="0.01" value={cbsRate} onChange={(e) => setCbsRate(e.target.value)} className={inputMonoClass} placeholder="0.00" />
-                    <p className="text-[10px] text-slate-600 mt-1">Contribuição sobre Bens e Serviços</p>
-                  </div>
-                  <div>
-                    <label className={labelClass}>Imp. Seletivo (IS) (%)</label>
-                    <input type="number" step="0.01" value={isRate} onChange={(e) => setIsRate(e.target.value)} className={inputMonoClass} placeholder="0.00" />
-                    <p className="text-[10px] text-slate-600 mt-1">Imposto Seletivo (bebidas, tabaco, etc.)</p>
+                    <p className="text-[10px] text-slate-600 mt-1">Usada se UF/Mun não forem informadas</p>
                   </div>
                 </div>
               </div>

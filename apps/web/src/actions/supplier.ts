@@ -3,6 +3,12 @@
 import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/session";
+import {
+  acquireAdvisoryLock,
+  buildDocumentVariants,
+  normalizeDigits,
+  normalizeText,
+} from "@/lib/dedup";
 
 function serializeSupplier(supplier: any) {
   if (!supplier) return null;
@@ -96,22 +102,67 @@ export async function createSupplier(data: {
     if (!session?.companyId) {
       return { error: "Sessão inválida ou empresa não identificada." };
     }
+    const companyId = session.companyId;
+
+    const cleanName = (data.name || "").trim();
+    if (!cleanName) {
+      return { error: "O nome / razão social do fornecedor é obrigatório." };
+    }
 
     const isLegacy = Boolean(data.isLegacySaipos);
+    const cleanDoc = data.document?.trim() || null;
+    const docDigits = normalizeDigits(cleanDoc);
+    const docVariants = buildDocumentVariants(cleanDoc);
+    const normName = normalizeText(cleanName);
+    const lockKey = `supplier:${companyId}:${docDigits || normName}`;
 
-    const supplier = await prisma.supplier.create({
-      data: {
-        ...data,
-        isLegacySaipos: isLegacy,
-        legacySystem: isLegacy ? (data.legacySystem?.trim() || "SAIPOS") : (data.legacySystem?.trim() || null),
-        discountPercent: data.discountPercent || 0,
-        minOrderValue: data.minOrderValue || 0,
-        companyId: session.companyId,
-      },
+    const outcome = await prisma.$transaction(async (tx) => {
+      await acquireAdvisoryLock(tx, lockKey);
+
+      if (docVariants.length > 0) {
+        const existingByDoc = await tx.supplier.findFirst({
+          where: { companyId, document: { in: docVariants } },
+          select: { id: true, name: true },
+        });
+        if (existingByDoc) {
+          return {
+            duplicateError: `Já existe um fornecedor cadastrado com este CPF/CNPJ: "${existingByDoc.name}".`,
+          };
+        }
+      }
+
+      const companySuppliers = await tx.supplier.findMany({
+        where: { companyId },
+        select: { id: true, name: true },
+      });
+      const existingByName = companySuppliers.find((s) => normalizeText(s.name) === normName);
+      if (existingByName) {
+        return {
+          duplicateError: `Já existe um fornecedor cadastrado com o nome "${existingByName.name}".`,
+        };
+      }
+
+      const created = await tx.supplier.create({
+        data: {
+          ...data,
+          name: cleanName,
+          document: cleanDoc,
+          isLegacySaipos: isLegacy,
+          legacySystem: isLegacy ? (data.legacySystem?.trim() || "SAIPOS") : (data.legacySystem?.trim() || null),
+          discountPercent: data.discountPercent || 0,
+          minOrderValue: data.minOrderValue || 0,
+          companyId,
+        },
+      });
+      return { supplier: created };
     });
 
+    if ("duplicateError" in outcome && outcome.duplicateError) {
+      return { error: outcome.duplicateError };
+    }
+
     revalidatePath("/suppliers");
-    return { success: true, supplier: serializeSupplier(supplier) };
+    return { success: true, supplier: serializeSupplier(outcome.supplier) };
   } catch (err: any) {
     return { error: err.message || "Erro ao cadastrar fornecedor" };
   }
@@ -165,6 +216,14 @@ export async function updateSupplier(
       return { error: "Não autorizado" };
     }
 
+    const cleanName = (data.name || "").trim();
+    if (!cleanName) {
+      return { error: "O nome / razão social do fornecedor é obrigatório." };
+    }
+    const cleanDoc = data.document?.trim() || null;
+    const docVariants = buildDocumentVariants(cleanDoc);
+    const normName = normalizeText(cleanName);
+
     const existing = await prisma.supplier.findFirst({
       where: { id, companyId: session.companyId },
       select: { id: true },
@@ -173,8 +232,33 @@ export async function updateSupplier(
       return { error: "Fornecedor não encontrado nesta empresa." };
     }
 
+    if (docVariants.length > 0) {
+      const dupDoc = await prisma.supplier.findFirst({
+        where: {
+          companyId: session.companyId,
+          id: { not: id },
+          document: { in: docVariants },
+        },
+        select: { name: true },
+      });
+      if (dupDoc) {
+        return { error: `Outro fornecedor já utiliza este CPF/CNPJ: "${dupDoc.name}".` };
+      }
+    }
+
+    const otherSuppliers = await prisma.supplier.findMany({
+      where: { companyId: session.companyId, id: { not: id } },
+      select: { name: true },
+    });
+    const dupName = otherSuppliers.find((s) => normalizeText(s.name) === normName);
+    if (dupName) {
+      return { error: `Outro fornecedor já utiliza o nome "${dupName.name}".` };
+    }
+
     const updatePayload: any = {
       ...data,
+      name: cleanName,
+      document: cleanDoc,
       discountPercent: data.discountPercent || 0,
       minOrderValue: data.minOrderValue || 0,
     };

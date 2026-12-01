@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
+import { normalizeDigits, normalizeText } from "@/lib/dedup";
 import { 
   Truck, Plus, Search, Phone, Mail, MapPin, X, Save, 
   Building2, Hash, FileText, Star, ChevronRight, Check, AlertCircle, Calendar,
@@ -26,6 +27,9 @@ export default function SuppliersPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selected, setSelected] = useState<any | null>(null);
   const [editSupplierData, setEditSupplierData] = useState<any | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   // Abas do formulário de criação/edição
   const [formTab, setFormTab] = useState<"geral" | "fiscal" | "endereco" | "contato" | "logistica">("geral");
@@ -217,32 +221,64 @@ export default function SuppliersPage() {
     });
   };
 
-  // Submit de Criação / Edição
+  const duplicateWarning = useMemo(() => {
+    const docDigits = normalizeDigits(formData.document);
+    const normName = normalizeText(formData.name);
+    if (!docDigits && !normName) return null;
+
+    const match = suppliers.find((s) => {
+      if (editSupplierData?.id && s.id === editSupplierData.id) return false;
+      if (docDigits && normalizeDigits(s.document) === docDigits) return true;
+      if (normName && normalizeText(s.name) === normName) return true;
+      return false;
+    });
+
+    if (!match) return null;
+    if (docDigits && normalizeDigits(match.document) === docDigits) {
+      return `Fornecedor já cadastrado com este CPF/CNPJ: "${match.name}".`;
+    }
+    return `Fornecedor já cadastrado com este nome: "${match.name}".`;
+  }, [suppliers, formData.document, formData.name, editSupplierData]);
+
+  // Submit de Criação / Edição (com trava síncrona contra duplo clique e queda de internet)
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current || saving) return;
+    setFormError(null);
+    submittingRef.current = true;
+    setSaving(true);
 
-    const formattedData = {
-      ...formData,
-      discountPercent: Number(formData.discountPercent),
-      minOrderValue: Number(formData.minOrderValue),
-      deliveryDays: formData.deliveryDays.join(","),
-      deliveryLeadDays: Number(formData.deliveryLeadDays),
-    };
+    try {
+      const formattedData = {
+        ...formData,
+        discountPercent: Number(formData.discountPercent),
+        minOrderValue: Number(formData.minOrderValue),
+        deliveryDays: formData.deliveryDays.join(","),
+        deliveryLeadDays: Number(formData.deliveryLeadDays),
+      };
 
-    let result;
-    if (editSupplierData) {
-      result = await updateSupplier(editSupplierData.id, formattedData);
-    } else {
-      result = await createSupplier(formattedData);
-    }
+      let result;
+      if (editSupplierData) {
+        result = await updateSupplier(editSupplierData.id, formattedData);
+      } else {
+        result = await createSupplier(formattedData);
+      }
 
-    if (result.success) {
-      setIsModalOpen(false);
-      setEditSupplierData(null);
-      resetForm();
-      loadSuppliers();
-    } else {
-      alert(result.error || "Erro ao salvar fornecedor.");
+      if (result.success) {
+        setIsModalOpen(false);
+        setEditSupplierData(null);
+        setFormError(null);
+        resetForm();
+        loadSuppliers();
+      } else {
+        const msg = result.error || "Erro ao salvar fornecedor.";
+        setFormError(msg);
+      }
+    } catch {
+      setFormError("Falha de conexão ao salvar fornecedor. Verifique sua internet antes de tentar novamente.");
+    } finally {
+      submittingRef.current = false;
+      setSaving(false);
     }
   }
 
@@ -723,6 +759,18 @@ export default function SuppliersPage() {
             {/* Form Scrollable Area */}
             <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4 flex flex-col justify-between">
               <div className="space-y-4">
+                {formError && (
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2.5">
+                    <AlertCircle size={18} className="shrink-0 text-red-600" />
+                    <span className="flex-1">{formError}</span>
+                  </div>
+                )}
+                {!formError && duplicateWarning && (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 text-xs font-bold flex items-center gap-2.5">
+                    <AlertCircle size={18} className="shrink-0 text-amber-600" />
+                    <span className="flex-1">Atenção: {duplicateWarning}</span>
+                  </div>
+                )}
                 {formTab === "geral" && (
                   <div className="grid grid-cols-2 gap-4">
                     <div className="col-span-2">
@@ -1158,10 +1206,11 @@ export default function SuppliersPage() {
                 </button>
                 <button 
                   type="submit" 
-                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl shadow-md shadow-blue-500/20 active:scale-95 transition-all text-xs flex items-center justify-center gap-2"
+                  disabled={saving}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold py-2.5 rounded-xl shadow-md shadow-blue-500/20 active:scale-95 transition-all text-xs flex items-center justify-center gap-2"
                 >
                   <Save size={16} /> 
-                  {editSupplierData ? "Salvar Alterações" : "Salvar Fornecedor Completo"}
+                  {saving ? "Salvando..." : editSupplierData ? "Salvar Alterações" : "Salvar Fornecedor Completo"}
                 </button>
               </div>
             </form>

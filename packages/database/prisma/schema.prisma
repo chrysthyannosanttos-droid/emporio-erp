@@ -252,10 +252,16 @@ model Product {
   parentProduct   Product?  @relation("ProductFamily", fields: [parentProductId], references: [id])
   variations      Product[] @relation("ProductFamily")
 
-  // Reforma Tributária
-  ibsRate Decimal? @default(0) // Imposto sobre Bens e Serviços
-  cbsRate Decimal? @default(0) // Contribuição sobre Bens e Serviços
-  isRate  Decimal? @default(0) // Imposto Seletivo
+  // Reforma Tributária (NT 2025.002-RTC: IBS, CBS e Imposto Seletivo)
+  ibsRate      Decimal? @default(0) // Imposto sobre Bens e Serviços (Total %)
+  ibsUfRate    Decimal? @default(0) // IBS Estadual (pIBSUF %)
+  ibsMunRate   Decimal? @default(0) // IBS Municipal (pIBSMun %)
+  cbsRate      Decimal? @default(0) // Contribuição sobre Bens e Serviços (pCBS %)
+  isRate       Decimal? @default(0) // Imposto Seletivo (pIS %)
+  cstIbsCbs    String?              // CST IBS/CBS (3 dígitos, ex: 000, 200, 410)
+  cClassTrib   String?              // Classificação Tributária LC 214/2025 (6 dígitos)
+  cstIs        String?              // CST Imposto Seletivo (CSTIS)
+  cClassTribIs String?              // Classificação Tributária IS (cClassTribIS)
 
   // ── MULTISSETORIAL: Produto Universal ────────────────────────────────────
   sku             String?  // SKU único do produto
@@ -545,6 +551,9 @@ model StockEntry {
   id          String   @id @default(uuid())
   invoiceNum  String?  // Número da NF
   totalAmount Decimal
+  totalIbs    Decimal  @default(0) // Total IBS (NT 2025.002)
+  totalCbs    Decimal  @default(0) // Total CBS (NT 2025.002)
+  totalIs     Decimal  @default(0) // Total IS (NT 2025.002)
   entryDate   DateTime @default(now())
 
   companyId   String
@@ -814,6 +823,10 @@ model Invoice {
   accessKey   String?  // Chave 44 dígitos
   status      String   @default("PENDING") // PENDING | AUTHORIZED | CANCELED | REJECTED
   environment String   @default("homologacao") // homologacao | producao
+  finNFe      Int      @default(1) // 1=Normal, 2=Compl., 3=Ajuste, 4=Devol., 5=Crédito, 6=Débito (NT 2025.002)
+  totalIbs    Decimal  @default(0) // Total IBS destacado
+  totalCbs    Decimal  @default(0) // Total CBS destacado
+  totalIs     Decimal  @default(0) // Total Imposto Seletivo
   xmlUrl      String?
   pdfUrl      String?
   errorMsg    String?

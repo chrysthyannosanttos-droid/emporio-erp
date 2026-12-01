@@ -5,6 +5,7 @@ import crypto from "crypto";
 import zlib from "zlib";
 import forge from "node-forge";
 import { prisma } from "@emporio/database";
+import { buildRtcItemXml, buildRtcTotalsXml } from "@/lib/nfeRtc2025";
 
 export interface SefazMetadata {
   cscId?: string;
@@ -831,6 +832,7 @@ export async function transmitSefazNfe4(params: {
   discount: number;
   paymentMethod: string;
   customerCpf?: string | null;
+  finNFe?: number;
   items: Array<{
     name: string;
     barcode?: string | null;
@@ -840,6 +842,15 @@ export async function transmitSefazNfe4(params: {
     unit?: string | null;
     quantity: number;
     unitPrice: number;
+    cstIbsCbs?: string | null;
+    cClassTrib?: string | null;
+    ibsRate?: number;
+    ibsUfRate?: number;
+    ibsMunRate?: number;
+    cbsRate?: number;
+    cstIs?: string | null;
+    cClassTribIs?: string | null;
+    isRate?: number;
   }>;
 }) {
   const fiscal = await prisma.fiscalConfig.findUnique({ where: { companyId: params.companyId } });
@@ -894,6 +905,15 @@ export async function transmitSefazNfe4(params: {
       vUnCom: vUnComNum.toFixed(4),
       vProdItem,
       csosn,
+      cstIbsCbs: item.cstIbsCbs ?? null,
+      cClassTrib: item.cClassTrib ?? null,
+      ibsRate: Number(item.ibsRate || 0),
+      ibsUfRate: Number(item.ibsUfRate || 0),
+      ibsMunRate: Number(item.ibsMunRate || 0),
+      cbsRate: Number(item.cbsRate || 0),
+      cstIs: item.cstIs ?? null,
+      cClassTribIs: item.cClassTribIs ?? null,
+      isRate: Number(item.isRate || 0),
     };
   });
 
@@ -923,6 +943,15 @@ export async function transmitSefazNfe4(params: {
     return share / 100;
   });
 
+  let totalBcRtc = 0;
+  let totalIbsUf = 0;
+  let totalIbsMun = 0;
+  let totalIbs = 0;
+  let totalCbs = 0;
+  let totalIs = 0;
+  let hasAnyIbsCbs = false;
+  let hasAnyIs = false;
+
   const detTags = preparedItems
     .map((it, idx) => {
       const vProd = it.vProdItem.toFixed(2);
@@ -932,6 +961,33 @@ export async function transmitSefazNfe4(params: {
         it.csosn === "500"
           ? `<ICMSSN500><orig>0</orig><CSOSN>500</CSOSN></ICMSSN500>`
           : `<ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102>`;
+
+      const vProdNet = Math.max(0, Number((it.vProdItem - itemDesc).toFixed(2)));
+      const rtc = buildRtcItemXml({
+        vProdNet,
+        cstIbsCbs: it.cstIbsCbs,
+        cClassTrib: it.cClassTrib,
+        ibsRate: it.ibsRate,
+        ibsUfRate: it.ibsUfRate,
+        ibsMunRate: it.ibsMunRate,
+        cbsRate: it.cbsRate,
+        cstIs: it.cstIs,
+        cClassTribIs: it.cClassTribIs,
+        isRate: it.isRate,
+      });
+
+      if (rtc.xmlFragment.includes("<IBSCBS>")) {
+        hasAnyIbsCbs = true;
+        totalBcRtc += rtc.vBC;
+        totalIbsUf += rtc.vIBSUF;
+        totalIbsMun += rtc.vIBSMun;
+        totalIbs += rtc.vIBS;
+        totalCbs += rtc.vCBS;
+      }
+      if (rtc.xmlFragment.includes("<IS>")) {
+        hasAnyIs = true;
+        totalIs += rtc.vIS;
+      }
 
       return (
         `<det nItem="${it.nItem}">` +
@@ -956,6 +1012,7 @@ export async function transmitSefazNfe4(params: {
         `<ICMS>${icmsTag}</ICMS>` +
         `<PIS><PISOutr><CST>49</CST><vBC>0.00</vBC><pPIS>0.0000</pPIS><vPIS>0.00</vPIS></PISOutr></PIS>` +
         `<COFINS><COFINSOutr><CST>49</CST><vBC>0.00</vBC><pCOFINS>0.0000</pCOFINS><vCOFINS>0.00</vCOFINS></COFINSOutr></COFINS>` +
+        rtc.xmlFragment +
         `</imposto>` +
         `</det>`
       );
@@ -986,6 +1043,25 @@ export async function transmitSefazNfe4(params: {
       ? `<dest><CNPJ>${destClean}</CNPJ><indIEDest>9</indIEDest></dest>`
       : "";
 
+  const crtCode =
+    fiscal.taxRegime === "LP" || fiscal.taxRegime === "LR"
+      ? "3"
+      : fiscal.taxRegime === "MEI"
+      ? "4"
+      : "1";
+  const finNFe = [1, 2, 3, 4, 5, 6].includes(Number(params.finNFe || 1)) ? Number(params.finNFe || 1) : 1;
+  const rtcTotalsXml = buildRtcTotalsXml({
+    hasAnyIbsCbs,
+    hasAnyIs,
+    vBCIBSCBS: Number(totalBcRtc.toFixed(2)),
+    vIBSUF: Number(totalIbsUf.toFixed(2)),
+    vIBSMun: Number(totalIbsMun.toFixed(2)),
+    vIBS: Number(totalIbs.toFixed(2)),
+    vCBS: Number(totalCbs.toFixed(2)),
+    vIS: Number(totalIs.toFixed(2)),
+    vNF: Number(vNF),
+  });
+
   const infNFeId = `NFe${key}`;
   const infNFeInner =
     `<ide>` +
@@ -1003,7 +1079,7 @@ export async function transmitSefazNfe4(params: {
     `<tpEmis>1</tpEmis>` +
     `<cDV>${cDV}</cDV>` +
     `<tpAmb>${tpAmb}</tpAmb>` +
-    `<finNFe>1</finNFe>` +
+    `<finNFe>${finNFe}</finNFe>` +
     `<indFinal>1</indFinal>` +
     `<indPres>1</indPres>` +
     `<procEmi>0</procEmi>` +
@@ -1025,7 +1101,7 @@ export async function transmitSefazNfe4(params: {
     `<xPais>BRASIL</xPais>` +
     `</enderEmit>` +
     `<IE>${ie}</IE>` +
-    `<CRT>1</CRT>` +
+    `<CRT>${crtCode}</CRT>` +
     `</emit>` +
     destTag +
     detTags +
@@ -1051,6 +1127,7 @@ export async function transmitSefazNfe4(params: {
     `<vOutro>0.00</vOutro>` +
     `<vNF>${vNF}</vNF>` +
     `</ICMSTot>` +
+    rtcTotalsXml +
     `</total>` +
     `<transp><modFrete>9</modFrete></transp>` +
     `<pag><detPag><tPag>${tPag}</tPag><vPag>${vNF}</vPag>${
@@ -1127,5 +1204,8 @@ export async function transmitSefazNfe4(params: {
     nProt,
     dhRecbto,
     signedXml: enviNFe,
+    totalIbs: Number(totalIbs.toFixed(2)),
+    totalCbs: Number(totalCbs.toFixed(2)),
+    totalIs: Number(totalIs.toFixed(2)),
   };
 }

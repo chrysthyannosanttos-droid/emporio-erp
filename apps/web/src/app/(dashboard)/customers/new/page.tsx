@@ -1,37 +1,60 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Save, User, AlertCircle, Store, UserCheck, Briefcase } from "lucide-react";
 import Link from "next/link";
-import { createCustomer } from "@/actions/customer";
+import { createCustomer, checkCustomerDuplicate } from "@/actions/customer";
 
 export default function NewCustomerPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [dupWarning, setDupWarning] = useState("");
+  const [nameVal, setNameVal] = useState("");
+  const [docVal, setDocVal] = useState("");
+  const [phoneVal, setPhoneVal] = useState("");
+  const submittingRef = useRef(false);
   const [customerType, setCustomerType] = useState<"CONSUMIDOR_FINAL" | "REVENDA" | "FUNCIONARIO">(
     "CONSUMIDOR_FINAL"
   );
   const [creditLimit, setCreditLimit] = useState("");
 
+  async function verifyDuplicatePreview(next?: { name?: string; document?: string; phone?: string }) {
+    const res = await checkCustomerDuplicate({
+      name: next?.name ?? nameVal,
+      document: next?.document ?? docVal,
+      phone: next?.phone ?? phoneVal,
+    });
+    setDupWarning(res.duplicate && res.message ? res.message : "");
+  }
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (submittingRef.current || loading) return;
+    submittingRef.current = true;
     setLoading(true);
     setError("");
 
-    const formData = new FormData(e.currentTarget);
-    formData.set("customerType", customerType);
-    if (customerType === "FUNCIONARIO") {
-      formData.set("creditLimit", creditLimit || "0");
-    }
-    const result = await createCustomer(formData);
+    try {
+      const formData = new FormData(e.currentTarget);
+      formData.set("customerType", customerType);
+      if (customerType === "FUNCIONARIO") {
+        formData.set("creditLimit", creditLimit || "0");
+      }
+      const result = await createCustomer(formData);
 
-    if (result.error) {
-      setError(result.error);
+      if (result.error) {
+        setError(result.error);
+        setLoading(false);
+      } else {
+        router.push("/customers");
+      }
+    } catch {
+      setError("Falha de conexão ao salvar cliente. Verifique sua internet antes de tentar novamente.");
       setLoading(false);
-    } else {
-      router.push("/customers");
+    } finally {
+      submittingRef.current = false;
     }
   }
 
@@ -57,8 +80,15 @@ export default function NewCustomerPage() {
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8">
         {error && (
           <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm font-semibold flex items-center gap-2">
-            <AlertCircle size={20} />
+            <AlertCircle size={20} className="shrink-0" />
             {error}
+          </div>
+        )}
+
+        {!error && dupWarning && (
+          <div className="mb-6 p-4 bg-amber-50 border border-amber-300 text-amber-800 rounded-xl text-sm font-semibold flex items-center gap-2">
+            <AlertCircle size={20} className="shrink-0 text-amber-600" />
+            <span>Atenção: {dupWarning}</span>
           </div>
         )}
 
@@ -199,6 +229,9 @@ export default function NewCustomerPage() {
                 name="name"
                 type="text"
                 required
+                value={nameVal}
+                onChange={(e) => setNameVal(e.target.value)}
+                onBlur={() => void verifyDuplicatePreview()}
                 className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-medium placeholder:text-gray-400"
                 placeholder="Ex: João da Silva ou Mercadinho São José LTDA"
               />
@@ -212,6 +245,9 @@ export default function NewCustomerPage() {
                 <input
                   name="document"
                   type="text"
+                  value={docVal}
+                  onChange={(e) => setDocVal(e.target.value)}
+                  onBlur={() => void verifyDuplicatePreview()}
                   className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-mono placeholder:text-gray-400"
                   placeholder="000.000.000-00 ou 00.000.000/0001-00"
                 />
@@ -223,6 +259,9 @@ export default function NewCustomerPage() {
                 <input
                   name="phone"
                   type="text"
+                  value={phoneVal}
+                  onChange={(e) => setPhoneVal(e.target.value)}
+                  onBlur={() => void verifyDuplicatePreview()}
                   className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-mono placeholder:text-gray-400"
                   placeholder="(00) 00000-0000"
                 />

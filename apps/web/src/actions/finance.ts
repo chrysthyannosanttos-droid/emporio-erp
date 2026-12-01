@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/session";
 import { resolveActiveCompany } from "@/lib/tenant";
 import { logAudit } from "./audit";
+import { acquireAdvisoryLock, normalizeText } from "@/lib/dedup";
 
 function addDays(offset: number): Date {
   const d = new Date();
@@ -286,7 +287,39 @@ export async function createFinanceTransaction(input: {
       };
     });
 
-    await prisma.transaction.createMany({ data: records });
+    const cleanDesc = input.description.trim();
+    const normDesc = normalizeText(cleanDesc);
+    const lockKey = `finance:${company.id}:${input.type}:${normDesc}:${unitAmount.toFixed(2)}:${toIsoDate(baseDue)}`;
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
+
+    const txOutcome = await prisma.$transaction(async (tx) => {
+      await acquireAdvisoryLock(tx, lockKey);
+
+      const recentSame = await tx.transaction.findFirst({
+        where: {
+          companyId: company.id,
+          type: input.type,
+          amount: unitAmount,
+          createdAt: { gte: twoMinutesAgo },
+          description: { startsWith: cleanDesc, mode: "insensitive" },
+        },
+        select: { id: true },
+      });
+
+      if (recentSame) {
+        return {
+          duplicateError:
+            "Este lançamento financeiro já foi registrado há instantes. Duplicidade por clique duplo ou falha de rede evitada.",
+        };
+      }
+
+      await tx.transaction.createMany({ data: records });
+      return { ok: true };
+    });
+
+    if ("duplicateError" in txOutcome && txOutcome.duplicateError) {
+      return { success: false, error: txOutcome.duplicateError };
+    }
 
     await logAudit({
       operation: "FINANCE_CREATE",
