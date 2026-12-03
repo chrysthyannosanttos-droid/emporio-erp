@@ -225,7 +225,7 @@ export async function GET(req: NextRequest) {
       for (const s of sales) {
         const payLabel = (s.payments || []).map((p) => p.paymentMethod).join("+") || "N/I";
         salesCsv.push(
-          `${new Date(s.createdAt).toLocaleString("pt-BR")};${s.code || s.id.slice(0, 8)};${payLabel};${Number(s.subtotal || s.total).toFixed(2).replace(".", ",")};${Number(s.discount || 0).toFixed(2).replace(".", ",")};${Number(s.total).toFixed(2).replace(".", ",")}`
+          `${new Date(s.createdAt).toLocaleString("pt-BR")};${s.id.slice(0, 8)};${payLabel};${Number(s.subtotal || s.total).toFixed(2).replace(".", ",")};${Number(s.discount || 0).toFixed(2).replace(".", ",")};${Number(s.total).toFixed(2).replace(".", ",")}`
         );
       }
 
