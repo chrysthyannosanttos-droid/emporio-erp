@@ -21,12 +21,15 @@ import {
   User as UserIcon,
   Trash2,
   ExternalLink,
+  Pencil,
 } from "lucide-react";
 import {
   getLossesAndExpirationsData,
   registerLossRecord,
   registerProductBatch,
   applyBatchMarkdownPrice,
+  updateLossRecord,
+  deleteLossRecord,
   type LossTypeValue,
 } from "@/actions/losses";
 
@@ -120,10 +123,65 @@ export default function LossesAndExpirationsPage() {
   // Lightbox & Recibo recém-criado
   const [lightboxLoss, setLightboxLoss] = useState<any | null>(null);
   const [createdReceipt, setCreatedReceipt] = useState<{ id: string; receiptCode: string } | null>(null);
+  const [editingLoss, setEditingLoss] = useState<{
+    id: string;
+    product: string;
+    quantity: string;
+    lossType: LossTypeValue;
+    reason: string;
+    notes: string;
+  } | null>(null);
+
+  async function handleSaveEditLoss(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingLoss) return;
+    setSubmitting(true);
+    const res = await updateLossRecord({
+      id: editingLoss.id,
+      quantity: parseFloat(editingLoss.quantity.replace(",", ".")),
+      lossType: editingLoss.lossType,
+      reason: editingLoss.reason,
+      notes: editingLoss.notes,
+    });
+    setSubmitting(false);
+    if (!res.success) {
+      alert(res.error || "Erro ao editar avaria.");
+      return;
+    }
+    setEditingLoss(null);
+    showToast("Avaria atualizada e estoque ajustado automaticamente!");
+    await loadData();
+  }
+
+  async function handleDeleteLoss(item: any) {
+    if (!confirm(`Excluir avaria de "${item.product}" (-${item.qty}) e devolver a quantidade ao estoque?`)) return;
+    const res = await deleteLossRecord(item.id);
+    if (!res.success) {
+      alert(res.error || "Erro ao excluir avaria.");
+      return;
+    }
+    showToast("Avaria excluída e estoque restaurado!");
+    await loadData();
+  }
 
   const [search, setSearch] = useState("");
   const [lossTypeFilter, setLossTypeFilter] = useState<"ALL" | LossTypeValue>("ALL");
   const [daysFilter, setDaysFilter] = useState<number | null>(null);
+  const [selectedLossIds, setSelectedLossIds] = useState<string[]>([]);
+  const [bulkLossBusy, setBulkLossBusy] = useState(false);
+
+  async function handleBulkDeleteLosses() {
+    if (selectedLossIds.length === 0) return;
+    if (!confirm(`Excluir ${selectedLossIds.length} avaria(s) marcada(s) e devolver as quantidades ao estoque?`)) return;
+    setBulkLossBusy(true);
+    for (const id of selectedLossIds) {
+      await deleteLossRecord(id);
+    }
+    setBulkLossBusy(false);
+    setSelectedLossIds([]);
+    showToast("Avarias marcadas excluídas e estoque restaurado!");
+    await loadData();
+  }
 
   useEffect(() => {
     loadData();
@@ -536,7 +594,32 @@ export default function LossesAndExpirationsPage() {
               Total de registros: <span className="text-red-600 font-black">{filteredLosses.length}</span>
             </div>
           </div>
-          <div className="flex-1 overflow-auto min-h-0">
+          <div className="flex-1 overflow-auto min-h-0 flex flex-col">
+            {selectedLossIds.length > 0 && (
+              <div className="px-4 py-2.5 bg-red-50/70 border-b border-red-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <span className="font-black text-red-900">
+                  {selectedLossIds.length} avaria(s) marcada(s)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={bulkLossBusy}
+                    onClick={handleBulkDeleteLosses}
+                    className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 size={12} /> Excluir & Devolver Estoque ({selectedLossIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLossIds([])}
+                    className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 font-bold cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="flex-1 overflow-auto min-h-0">
             {filteredLosses.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16">
                 <AlertTriangle size={42} className="mx-auto text-slate-300 mb-3" />
@@ -546,6 +629,16 @@ export default function LossesAndExpirationsPage() {
               <table className="w-full text-sm text-left">
                 <thead className="bg-[#f3f7fe] border-b border-[#c4d5ee] text-slate-600 sticky top-0 z-10">
                   <tr>
+                    <th className="px-3 py-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={filteredLosses.length > 0 && filteredLosses.every((i) => selectedLossIds.includes(i.id))}
+                        onChange={(e) =>
+                          setSelectedLossIds(e.target.checked ? filteredLosses.map((i) => i.id) : [])
+                        }
+                        className="rounded text-blue-600 cursor-pointer"
+                      />
+                    </th>
                     <th className="px-4 py-3 font-bold uppercase tracking-wider text-[11px]">Foto</th>
                     <th className="px-4 py-3 font-bold uppercase tracking-wider text-[11px]">Recibo / Data</th>
                     <th className="px-4 py-3 font-bold uppercase tracking-wider text-[11px]">Produto</th>
@@ -558,8 +651,21 @@ export default function LossesAndExpirationsPage() {
                 <tbody className="divide-y divide-[#dce7f7]">
                   {filteredLosses.map((i) => {
                     const typeInfo = LOSS_TYPE_LABELS[i.lossType as LossTypeValue] || LOSS_TYPE_LABELS.DISCARD;
+                    const isChecked = selectedLossIds.includes(i.id);
                     return (
-                      <tr key={i.id} className="hover:bg-red-50/30 transition-colors">
+                      <tr key={i.id} className={`hover:bg-red-50/30 transition-colors ${isChecked ? "bg-red-50/50" : ""}`}>
+                        <td className="px-3 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setSelectedLossIds((prev) =>
+                                e.target.checked ? [...prev, i.id] : prev.filter((id) => id !== i.id)
+                              )
+                            }
+                            className="rounded text-blue-600 cursor-pointer"
+                          />
+                        </td>
                         <td className="px-4 py-3">
                           {i.photoData ? (
                             <button
@@ -623,15 +729,42 @@ export default function LossesAndExpirationsPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-slate-700 text-xs font-semibold">{i.userName}</td>
-                        <td className="px-4 py-3 text-right">
-                          <Link
-                            href={`/losses/recibo/${i.id}`}
-                            target="_blank"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
-                          >
-                            <Printer size={13} />
-                            <span>Imprimir Recibo</span>
-                          </Link>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Link
+                              href={`/losses/recibo/${i.id}`}
+                              target="_blank"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                            >
+                              <Printer size={12} />
+                              <span>Recibo</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingLoss({
+                                  id: i.id,
+                                  product: i.product,
+                                  quantity: String(i.qty),
+                                  lossType: (i.lossType as LossTypeValue) || "DISCARD",
+                                  reason: i.reason || "",
+                                  notes: i.notes || "",
+                                })
+                              }
+                              className="p-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                              title="Editar avaria / ajustar estoque"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLoss(i)}
+                              className="p-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                              title="Excluir avaria e devolver ao estoque"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -639,6 +772,7 @@ export default function LossesAndExpirationsPage() {
                 </tbody>
               </table>
             )}
+            </div>
           </div>
         </div>
       )}
@@ -1194,6 +1328,87 @@ export default function LossesAndExpirationsPage() {
                   className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-black py-3 rounded-xl text-sm shadow-md shadow-blue-500/20"
                 >
                   {submitting ? "Aplicando..." : "APLICAR PREÇO"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingLoss && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <h3 className="text-sm font-black text-gray-900">Editar Avaria — {editingLoss.product}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingLoss(null)}
+                className="p-1 rounded-lg hover:bg-gray-200 text-gray-500 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditLoss} className="p-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Quantidade</label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0.001"
+                    required
+                    value={editingLoss.quantity}
+                    onChange={(e) => setEditingLoss({ ...editingLoss, quantity: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Tipo</label>
+                  <select
+                    value={editingLoss.lossType}
+                    onChange={(e) => setEditingLoss({ ...editingLoss, lossType: e.target.value as LossTypeValue })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="DISCARD">Descarte</option>
+                    <option value="SUPPLIER_EXCHANGE">Troca Fornecedor</option>
+                    <option value="EXPIRED">Vencido</option>
+                    <option value="OTHER">Outros</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-gray-600 uppercase mb-1">Motivo</label>
+                <input
+                  type="text"
+                  required
+                  value={editingLoss.reason}
+                  onChange={(e) => setEditingLoss({ ...editingLoss, reason: e.target.value })}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-600 uppercase mb-1">Observações</label>
+                <input
+                  type="text"
+                  value={editingLoss.notes}
+                  onChange={(e) => setEditingLoss({ ...editingLoss, notes: e.target.value })}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
+                />
+              </div>
+              <div className="pt-2 border-t border-gray-100 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingLoss(null)}
+                  className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2 rounded-xl cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? "Salvando..." : "Salvar Ajuste"}
                 </button>
               </div>
             </form>

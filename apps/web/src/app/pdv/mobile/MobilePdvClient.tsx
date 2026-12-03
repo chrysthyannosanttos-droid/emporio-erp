@@ -262,6 +262,12 @@ export function MobilePdvClient({ userName, companyName, canDiscountLimited, can
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [crediarioPin, setCrediarioPin] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const clientRequestIdRef = useRef<string>(
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `MOB-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId) || null,
@@ -378,6 +384,7 @@ export function MobilePdvClient({ userName, companyName, canDiscountLimited, can
 
   /* Finalizar venda */
   const finalizeSale = async () => {
+    if (submittingRef.current) return;
     setError("");
     if (cart.length === 0) return setError("O carrinho está vazio.");
     if (hasInvalidQty) return setError("Corrija as quantidades zeradas.");
@@ -390,29 +397,39 @@ export function MobilePdvClient({ userName, companyName, canDiscountLimited, can
       }
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
-    const res = await createMobileSale({
-      items: cart.map((l) => ({ productId: l.product.id, quantity: l.qty })),
-      paymentMethod,
-      discount,
-      customerCpf: cpf.replace(/\D/g, "") || selectedCustomer?.document || undefined,
-      customerId: selectedCustomer?.id || undefined,
-      supervisorPin: paymentMethod === "CREDIARIO" ? crediarioPin : undefined,
-    });
-    setSubmitting(false);
-
-    if ("error" in res) {
-      setError(res.error);
-      return;
-    }
-    if (paymentMethod === "CREDIARIO") {
-      getMobileCustomers().then((r) => {
-        if (Array.isArray(r.customers)) setCustomers(r.customers);
+    try {
+      const res = await createMobileSale({
+        items: cart.map((l) => ({ productId: l.product.id, quantity: l.qty })),
+        paymentMethod,
+        discount,
+        customerCpf: cpf.replace(/\D/g, "") || selectedCustomer?.document || undefined,
+        customerId: selectedCustomer?.id || undefined,
+        supervisorPin: paymentMethod === "CREDIARIO" ? crediarioPin : undefined,
+        clientRequestId: clientRequestIdRef.current,
       });
+
+      if ("error" in res) {
+        setError(res.error);
+        return;
+      }
+      if (paymentMethod === "CREDIARIO") {
+        getMobileCustomers().then((r) => {
+          if (Array.isArray(r.customers)) setCustomers(r.customers);
+        });
+      }
+      clientRequestIdRef.current =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `MOB-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setReceipt(res.receipt);
+      setCashback(res.cashbackEarned);
+      setShowCart(false);
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-    setReceipt(res.receipt);
-    setCashback(res.cashbackEarned);
-    setShowCart(false);
   };
 
   const newSale = () => {

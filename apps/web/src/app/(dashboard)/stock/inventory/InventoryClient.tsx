@@ -7,7 +7,7 @@ import {
   X, CheckCircle2, ChevronRight, Package, Sparkles, Filter,
   TrendingDown, TrendingUp, DollarSign, Layers, ArrowLeft,
   Zap, Smartphone, Upload, Image as ImageIcon, Hash, CheckSquare, Square,
-  HelpCircle, ShieldCheck, Tag
+  HelpCircle, ShieldCheck, Tag, FileSpreadsheet
 } from "lucide-react";
 import Link from "next/link";
 import {
@@ -17,10 +17,12 @@ import {
   getNextInternalCodeAction,
   analyzeProductPhotoAction,
   createProductFromInventoryAction,
+  getAllInventoryItemsForExportAction,
   InventoryProduct,
   InventoryStats
 } from "@/actions/inventory";
 import { loadZXingScript, decodeBarcodeFromImage } from "@/lib/barcode-scanner";
+import { downloadManualInventoryExcel } from "@/lib/excel-export";
 
 interface Props {
   initialStats: InventoryStats;
@@ -113,6 +115,38 @@ export function InventoryClient({ initialStats, initialProducts }: Props) {
   // Modal de Finalização do Balanço com a Regra dos Antigos
   const [showFinalizeModal, setShowFinalizeModal] = useState(false);
   const [inactivateUncounted, setInactivateUncounted] = useState(true);
+  const [exportingExcel, setExportingExcel] = useState(false);
+
+  const handleExportExcelForManualCount = async () => {
+    setExportingExcel(true);
+    setErrorMessage(null);
+    try {
+      const res = await getAllInventoryItemsForExportAction();
+      if (!res.success || !res.products.length) {
+        setErrorMessage(res.error || "Nenhum item ativo encontrado para exportar.");
+        return;
+      }
+      const dateSlug = new Date().toISOString().slice(0, 10);
+      downloadManualInventoryExcel({
+        filename: `planilha-balanco-contagem-manual-${dateSlug}.xls`,
+        title: "PLANILHA DE BALANÇO E INVENTÁRIO (CONTAGEM MANUAL)",
+        subtitle: "Todos os itens ativos do estoque ordenados por categoria e nome",
+        company: res.company,
+        rows: res.products.map((p) => ({
+          code: p.internalCode || p.id.slice(0, 6).toUpperCase(),
+          barcode: p.barcode,
+          name: p.name,
+          category: p.categoryName,
+          unit: p.unit,
+          systemStock: p.stock,
+        })),
+      });
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Erro ao gerar planilha Excel.");
+    } finally {
+      setExportingExcel(false);
+    }
+  };
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quantityInputRef = useRef<HTMLInputElement>(null);
@@ -493,6 +527,16 @@ export function InventoryClient({ initialStats, initialProducts }: Props) {
             Ajuste o estoque físico por leitor de código de barras, código interno (PLU), nome ou câmera do celular.
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={handleExportExcelForManualCount}
+              disabled={exportingExcel}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-500/20 hover:bg-blue-500/30 text-blue-200 border border-blue-400/40 transition-all shadow-sm cursor-pointer disabled:opacity-60"
+              title="Baixar planilha em Excel (.xls) com todos os itens para imprimir e fazer contagem manual"
+            >
+              <FileSpreadsheet size={13} className="text-blue-300" />
+              <span>{exportingExcel ? "Gerando Excel..." : "Planilha Excel (Contagem Manual)"}</span>
+            </button>
             <a
               href="/RELATORIO_LANCAMENTO_BALANCO_EMPORIO_AGROBELEM.pdf"
               target="_blank"

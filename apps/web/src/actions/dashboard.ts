@@ -501,8 +501,12 @@ export async function getDashboardOverview() {
     const ticketOntem = countVendasOntem > 0 ? faturamentoOntem / countVendasOntem : 0;
     const ticketTrend = ticketOntem > 0 ? ((ticketMedio - ticketOntem) / ticketOntem) * 100 : 0;
 
-    const itensVendidosHoje = salesToday.reduce((acc, s) => acc + s.items.reduce((sum, it) => sum + it.quantity, 0), 0);
-    const itensVendidosOntem = salesYesterday.reduce((acc, s) => acc + s.items.reduce((sum, it) => sum + it.quantity, 0), 0);
+    const itensVendidosHoje = Number(
+      salesToday.reduce((acc, s) => acc + s.items.reduce((sum, it) => sum + it.quantity, 0), 0).toFixed(3)
+    );
+    const itensVendidosOntem = Number(
+      salesYesterday.reduce((acc, s) => acc + s.items.reduce((sum, it) => sum + it.quantity, 0), 0).toFixed(3)
+    );
     const itensTrend = itensVendidosOntem > 0 ? ((itensVendidosHoje - itensVendidosOntem) / itensVendidosOntem) * 100 : 0;
 
     // Sparkline 7 dias calculada direto em memória
@@ -607,11 +611,26 @@ export async function getDashboardOverview() {
       };
     });
 
+    const formatMoneyBR = (value: number) =>
+      `R$ ${Number((value || 0).toFixed(2)).toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+
+    const formatQtyBR = (qty: number) => {
+      const cleanQty = Number((qty || 0).toFixed(3));
+      const formatted = cleanQty.toLocaleString("pt-BR", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 3,
+      });
+      return `${formatted} un`;
+    };
+
     // Performance das Lojas
     const storesList = stores.length > 0 ? stores : [{ name: "Loja Matriz - Empório & Conveniência" }];
     const storesPerformance = storesList.map((st: any, idx: number) => ({
       name: st.name || st.tradeName || `Loja ${idx + 1}`,
-      val: `R$ ${faturamentoHoje.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+      val: formatMoneyBR(faturamentoHoje),
       pct: countVendasHoje > 0 ? "100%" : "0%",
       width: countVendasHoje > 0 ? "100%" : "0%",
     }));
@@ -636,8 +655,8 @@ export async function getDashboardOverview() {
           rank: idx + 1,
           icon: "📦",
           name: p.name,
-          val: `R$ ${p.val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
-          pct: `${p.qty} un`,
+          val: formatMoneyBR(p.val),
+          pct: formatQtyBR(p.qty),
         }));
     }
 
@@ -646,8 +665,8 @@ export async function getDashboardOverview() {
         rank: idx + 1,
         icon: "📦",
         name: p.name,
-        val: `R$ ${p.total.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
-        pct: `${p.qty} un`,
+        val: formatMoneyBR(p.total),
+        pct: formatQtyBR(p.qty),
       })),
       week: aggregateTop(salesList.filter((s) => s.createdAt >= sevenDaysAgo)),
       month: aggregateTop(salesList.filter((s) => s.createdAt >= monthStart)),

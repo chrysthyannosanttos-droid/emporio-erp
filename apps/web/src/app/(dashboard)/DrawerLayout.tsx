@@ -23,6 +23,7 @@ import { DemoTourGuide } from "@/components/DemoTourGuide";
 import { GlobalTabActionModal } from "@/components/GlobalTabActionModal";
 import { DigitalMenuOrderNotifier } from "@/components/DigitalMenuOrderNotifier";
 import { TaskNotifier } from "@/components/TaskNotifier";
+import { getRequiredPermissionForPath, hasEffectivePermission } from "@/lib/routePermissions";
 
 interface DrawerLayoutProps {
   children: React.ReactNode;
@@ -33,6 +34,7 @@ interface DrawerLayoutProps {
   activeModules?: string[];
   operationTypes?: string[];
   canMobilePdv?: boolean;
+  effectivePermissions?: string[];
   isMasterEligible?: boolean;
   isCristiano?: boolean;
   stores?: Array<{ id: string; name: string }>;
@@ -156,6 +158,7 @@ export function DrawerLayout({
   activeModules = [],
   operationTypes = [],
   canMobilePdv = false,
+  effectivePermissions = [],
   isMasterEligible = false,
   isCristiano = false,
   stores = [],
@@ -523,17 +526,21 @@ export function DrawerLayout({
               : []),
           ];
 
+          const canAccessMenuHref = (href: string) =>
+            hasEffectivePermission(userRole, effectivePermissions, getRequiredPermissionForPath(href));
+
           const renderedGroups = groups.map((group) => {
+            const permittedItems = group.items.filter((it) => canAccessMenuHref(it.href));
             const groupTitleMatches = q ? normalizeText(group.title).includes(q) : false;
             const visibleItems = q
               ? groupTitleMatches
-                ? group.items
-                : group.items.filter(
+                ? permittedItems
+                : permittedItems.filter(
                     (it) =>
                       normalizeText(it.label).includes(q) ||
                       normalizeText(it.href).includes(q)
                   )
-              : group.items;
+              : permittedItems;
             if (visibleItems.length === 0) return null;
 
             const hasActiveChild = visibleItems.some((it) => it.active);
@@ -859,7 +866,31 @@ export function DrawerLayout({
               : "overflow-y-auto p-4 md:p-6 space-y-5"
           }`}
         >
-          {children}
+          {(() => {
+            const reqPerm = getRequiredPermissionForPath(pathname);
+            const allowed = hasEffectivePermission(userRole, effectivePermissions, reqPerm);
+            if (!allowed) {
+              return (
+                <div className="max-w-lg mx-auto mt-16 bg-white border border-red-200 rounded-3xl p-8 text-center shadow-sm space-y-4">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center text-red-600">
+                    <ShieldAlert size={28} />
+                  </div>
+                  <h2 className="text-lg font-black text-gray-900">Acesso Restrito</h2>
+                  <p className="text-sm text-gray-600">
+                    Seu usuário não possui permissão liberada para acessar este módulo (<code className="font-mono text-xs bg-gray-100 px-1.5 py-0.5 rounded">{reqPerm}</code>). Solicite a liberação ao administrador.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => router.push("/")}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Voltar ao Painel Principal
+                  </button>
+                </div>
+              );
+            }
+            return children;
+          })()}
         </main>
 
         <AutoInstallLogo />

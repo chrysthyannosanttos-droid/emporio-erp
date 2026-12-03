@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Geist_Mono } from "next/font/google";
 import { getTenantTheme } from "@/actions/theme";
+import { ServiceWorkerManager } from "@/components/ServiceWorkerManager";
 import "./globals.css";
 
 const inter = Inter({
@@ -44,17 +45,7 @@ export default async function RootLayout({
         style={theme?.backgroundSistema ? { backgroundImage: `url(${theme.backgroundSistema})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
       >
         {children}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if ('serviceWorker' in navigator) {
-                window.addEventListener('load', function() {
-                  navigator.serviceWorker.register('/sw.js').catch(function(){});
-                });
-              }
-            `,
-          }}
-        />
+        <ServiceWorkerManager />
       </body>
     </html>
   );

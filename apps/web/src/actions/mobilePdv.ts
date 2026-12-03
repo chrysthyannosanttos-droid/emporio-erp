@@ -260,6 +260,7 @@ export async function createMobileSale(input: {
   customerCpf?: string;
   customerId?: string;
   supervisorPin?: string;
+  clientRequestId?: string;
 }): Promise<{ success: true; saleId: string; receipt: ReceiptData | null; cashbackEarned: number } | { error: string }> {
   const access = await checkMobileAccess();
   if (!access.allowed || !access.companyId) {
@@ -327,6 +328,7 @@ export async function createMobileSale(input: {
     customerCpf: input.customerCpf || undefined,
     customerId: input.customerId || undefined,
     creditAuthorizedBy,
+    clientRequestId: input.clientRequestId || undefined,
   });
 
   if ("error" in res && res.error) return { error: res.error };

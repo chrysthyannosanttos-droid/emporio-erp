@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet } from "lucide-react";
+import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet, Pencil, Trash2, X } from "lucide-react";
 import Link from "next/link";
-import { getCustomers, updateCustomerType, updateCustomerCreditLimit } from "@/actions/customer";
+import { getCustomers, updateCustomerType, updateCustomerCreditLimit, updateCustomer, deleteCustomer } from "@/actions/customer";
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState<any[]>([]);
@@ -11,6 +11,20 @@ export default function CustomersPage() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"ALL" | "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO">("ALL");
+  const [editingCustomer, setEditingCustomer] = useState<{
+    id: string;
+    name: string;
+    document: string;
+    email: string;
+    phone: string;
+    address: string;
+    ie: string;
+    customerType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO";
+    creditLimit: string;
+  } | null>(null);
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>([]);
+  const [bulkCustomerBusy, setBulkCustomerBusy] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -35,6 +49,63 @@ export default function CustomersPage() {
     const val = parseFloat(raw.replace(",", "."));
     if (!Number.isFinite(val) || val < 0) return;
     await updateCustomerCreditLimit(c.id, val);
+    await loadData();
+  }
+
+  async function handleSaveCustomerEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingCustomer) return;
+    setSavingCustomer(true);
+    const res = await updateCustomer({
+      id: editingCustomer.id,
+      name: editingCustomer.name,
+      document: editingCustomer.document,
+      email: editingCustomer.email,
+      phone: editingCustomer.phone,
+      address: editingCustomer.address,
+      ie: editingCustomer.ie,
+      customerType: editingCustomer.customerType,
+      creditLimit: parseFloat(editingCustomer.creditLimit.replace(",", ".")) || 0,
+    });
+    setSavingCustomer(false);
+    if (!res.success) {
+      alert(res.error || "Erro ao editar cliente.");
+      return;
+    }
+    setEditingCustomer(null);
+    await loadData();
+  }
+
+  async function handleDeleteCustomer(c: any) {
+    if (!confirm(`Excluir definitivamente o cliente "${c.name}"? As vendas existentes serão preservadas sem vínculo.`)) return;
+    const res = await deleteCustomer(c.id);
+    if (!res.success) {
+      alert(res.error || "Erro ao excluir cliente.");
+      return;
+    }
+    await loadData();
+  }
+
+  async function handleBulkDeleteCustomers() {
+    if (selectedCustomerIds.length === 0) return;
+    if (!confirm(`Excluir definitivamente ${selectedCustomerIds.length} cliente(s) marcado(s)?`)) return;
+    setBulkCustomerBusy(true);
+    for (const id of selectedCustomerIds) {
+      await deleteCustomer(id);
+    }
+    setBulkCustomerBusy(false);
+    setSelectedCustomerIds([]);
+    await loadData();
+  }
+
+  async function handleBulkChangeCustomerType(nextType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO") {
+    if (selectedCustomerIds.length === 0) return;
+    setBulkCustomerBusy(true);
+    for (const id of selectedCustomerIds) {
+      await updateCustomerType(id, nextType);
+    }
+    setBulkCustomerBusy(false);
+    setSelectedCustomerIds([]);
     await loadData();
   }
 
@@ -157,10 +228,60 @@ export default function CustomersPage() {
             {error}
           </div>
         ) : (
-          <div className="flex-1 overflow-auto min-h-0">
+          <div className="flex-1 overflow-auto min-h-0 flex flex-col">
+            {selectedCustomerIds.length > 0 && (
+              <div className="px-5 py-2.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <span className="font-black text-blue-900">
+                  {selectedCustomerIds.length} cliente(s) marcado(s)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    defaultValue=""
+                    disabled={bulkCustomerBusy}
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      handleBulkChangeCustomerType(e.target.value as any);
+                      e.target.value = "";
+                    }}
+                    className="bg-white border border-blue-300 text-blue-700 font-bold rounded-xl px-3 py-1.5 cursor-pointer"
+                  >
+                    <option value="">Alterar Tipo em Lote...</option>
+                    <option value="CONSUMIDOR_FINAL">Consumidor Final</option>
+                    <option value="REVENDA">Revenda</option>
+                    <option value="FUNCIONARIO">Funcionário</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={bulkCustomerBusy}
+                    onClick={handleBulkDeleteCustomers}
+                    className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 size={12} /> Excluir Marcados
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCustomerIds([])}
+                    className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 font-bold cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="flex-1 overflow-auto min-h-0">
             <table className="w-full text-sm text-left">
               <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 sticky top-0">
                 <tr>
+                  <th className="px-4 py-3 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={filtered.length > 0 && filtered.every((c: any) => selectedCustomerIds.includes(c.id))}
+                      onChange={(e) =>
+                        setSelectedCustomerIds(e.target.checked ? filtered.map((c: any) => c.id) : [])
+                      }
+                      className="rounded text-blue-600 cursor-pointer"
+                    />
+                  </th>
                   <th className="px-5 py-3 font-bold uppercase tracking-wider text-[11px]">
                     Nome / Razão Social
                   </th>
@@ -184,13 +305,13 @@ export default function CustomersPage() {
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="px-5 py-10 text-center text-gray-400 font-bold">
+                    <td colSpan={7} className="px-5 py-10 text-center text-gray-400 font-bold">
                       Carregando clientes do banco...
                     </td>
                   </tr>
                 ) : filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-5 py-10 text-center text-gray-400">
+                    <td colSpan={7} className="px-5 py-10 text-center text-gray-400">
                       Nenhum cliente encontrado para este filtro.
                     </td>
                   </tr>
@@ -198,8 +319,21 @@ export default function CustomersPage() {
                   filtered.map((c: any) => {
                     const isRevenda = c.customerType === "REVENDA";
                     const isFuncionario = c.customerType === "FUNCIONARIO";
+                    const isChecked = selectedCustomerIds.includes(c.id);
                     return (
-                      <tr key={c.id} className="hover:bg-blue-50/40 transition-colors">
+                      <tr key={c.id} className={`hover:bg-blue-50/40 transition-colors ${isChecked ? "bg-blue-50/60" : ""}`}>
+                        <td className="px-4 py-3.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setSelectedCustomerIds((prev) =>
+                                e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
+                              )
+                            }
+                            className="rounded text-blue-600 cursor-pointer"
+                          />
+                        </td>
                         <td className="px-5 py-3.5 font-bold text-gray-900 flex items-center gap-3">
                           <div
                             className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs border shrink-0 ${
@@ -268,6 +402,34 @@ export default function CustomersPage() {
                               <option value="REVENDA">Revenda</option>
                               <option value="FUNCIONARIO">Funcionário (Crediário)</option>
                             </select>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingCustomer({
+                                  id: c.id,
+                                  name: c.name || "",
+                                  document: c.document || "",
+                                  email: c.email || "",
+                                  phone: c.phone || "",
+                                  address: c.address || "",
+                                  ie: c.ie || "",
+                                  customerType: c.customerType,
+                                  creditLimit: String(c.creditLimit || 0),
+                                })
+                              }
+                              className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                              title="Editar cadastro do cliente"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomer(c)}
+                              className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                              title="Excluir cliente"
+                            >
+                              <Trash2 size={13} />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -276,9 +438,129 @@ export default function CustomersPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </div>
+
+      {editingCustomer && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <h3 className="text-base font-black text-gray-900">Editar Cliente</h3>
+              <button
+                type="button"
+                onClick={() => setEditingCustomer(null)}
+                className="p-1 rounded-lg hover:bg-gray-200 text-gray-400 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveCustomerEdit} className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-gray-600 uppercase mb-1">Nome / Razão Social *</label>
+                <input
+                  type="text"
+                  required
+                  value={editingCustomer.name}
+                  onChange={(e) => setEditingCustomer({ ...editingCustomer, name: e.target.value })}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-medium"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">CPF / CNPJ</label>
+                  <input
+                    type="text"
+                    value={editingCustomer.document}
+                    onChange={(e) => setEditingCustomer({ ...editingCustomer, document: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Inscrição Estadual (IE)</label>
+                  <input
+                    type="text"
+                    value={editingCustomer.ie}
+                    onChange={(e) => setEditingCustomer({ ...editingCustomer, ie: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Telefone / WhatsApp</label>
+                  <input
+                    type="text"
+                    value={editingCustomer.phone}
+                    onChange={(e) => setEditingCustomer({ ...editingCustomer, phone: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">E-mail</label>
+                  <input
+                    type="email"
+                    value={editingCustomer.email}
+                    onChange={(e) => setEditingCustomer({ ...editingCustomer, email: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-gray-600 uppercase mb-1">Endereço</label>
+                <input
+                  type="text"
+                  value={editingCustomer.address}
+                  onChange={(e) => setEditingCustomer({ ...editingCustomer, address: e.target.value })}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Tipo</label>
+                  <select
+                    value={editingCustomer.customerType}
+                    onChange={(e) => setEditingCustomer({ ...editingCustomer, customerType: e.target.value as any })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="CONSUMIDOR_FINAL">Consumidor Final</option>
+                    <option value="REVENDA">Revenda</option>
+                    <option value="FUNCIONARIO">Funcionário (Crediário)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Limite Crediário (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editingCustomer.creditLimit}
+                    onChange={(e) => setEditingCustomer({ ...editingCustomer, creditLimit: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+              </div>
+              <div className="pt-3 border-t border-gray-100 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingCustomer(null)}
+                  className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCustomer}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {savingCustomer ? "Salvando..." : "Salvar Cliente"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -46,12 +46,13 @@ export async function seedSupermarketRolesAndPermissions(companyId: string) {
     ]);
 
     // Se já existem as permissões e cargos básicos, pula para resposta instantânea (< 5ms)
-    if (permCount >= SUPERMARKET_PERMISSIONS.length && roleCount >= SUPERMARKET_DEFAULT_ROLES.length) {
+    const missingRoles = roleCount < SUPERMARKET_DEFAULT_ROLES.length;
+    if (permCount >= SUPERMARKET_PERMISSIONS.length && !missingRoles) {
       seededCompanies.add(companyId);
       return;
     }
 
-    // 1. Criação em lote (batch) de permissões
+    // 1. Criação em lote (batch) de permissões novas
     await prisma.permission.createMany({
       data: SUPERMARKET_PERMISSIONS.map(p => ({
         code: p.code,
@@ -68,7 +69,7 @@ export async function seedSupermarketRolesAndPermissions(companyId: string) {
       dbPermissions[p.code] = p.id;
     }
 
-    // 2. Criação dos grupos/setores padrões de supermercado para a empresa
+    // 2. Criação / atualização incremental dos grupos/setores padrões para a empresa
     for (const r of SUPERMARKET_DEFAULT_ROLES) {
       let role = await prisma.role.findFirst({
         where: {
@@ -91,15 +92,16 @@ export async function seedSupermarketRolesAndPermissions(companyId: string) {
         });
       }
 
-      // Se o perfil ainda não tem permissões vinculadas (ou é ADMIN com ALL), garante vínculo
-      if (role.permissions.length === 0 || r.permissionCodes === "ALL") {
+      // Garante vínculo dos novos códigos de módulos para perfis padrão do sistema
+      if (role.isSystem || role.permissions.length === 0 || r.permissionCodes === "ALL") {
         const codesToLink: string[] = Array.isArray(r.permissionCodes)
           ? r.permissionCodes
           : SUPERMARKET_PERMISSIONS.map(p => p.code);
 
+        const existingIds = new Set(role.permissions.map((rp) => rp.permissionId));
         const permIds = codesToLink
           .map((code: string) => dbPermissions[code])
-          .filter((id): id is string => Boolean(id));
+          .filter((id): id is string => Boolean(id) && !existingIds.has(id));
 
         if (permIds.length > 0) {
           await prisma.rolePermission.createMany({
@@ -126,6 +128,8 @@ export async function listRolesWithPermissions() {
       return { roles: [], permissions: [], error: "Não autorizado" };
     }
 
+    await seedSupermarketRolesAndPermissions(session.companyId);
+
     const [roles, permissions] = await Promise.all([
       prisma.role.findMany({
         where: {
@@ -148,11 +152,6 @@ export async function listRolesWithPermissions() {
         orderBy: [{ module: "asc" }, { code: "asc" }]
       })
     ]);
-
-    // Se ainda não tiver os cargos de supermercado criados, roda a semeadura em background
-    if (roles.length < SUPERMARKET_DEFAULT_ROLES.length) {
-      seedSupermarketRolesAndPermissions(session.companyId).catch(() => {});
-    }
 
     return { roles: toPlain(roles), permissions: toPlain(permissions) };
   } catch (err: any) {

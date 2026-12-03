@@ -4,6 +4,7 @@ import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
 import { resolveActiveCompany } from "@/lib/tenant";
 import { getSession } from "@/lib/session";
+import { logAudit } from "./audit";
 
 export type LossTypeValue = "DISCARD" | "SUPPLIER_EXCHANGE" | "EXPIRED" | "OTHER";
 
@@ -520,6 +521,118 @@ export async function applyBatchMarkdownPrice(input: {
   } catch (err: any) {
     console.error("Erro em applyBatchMarkdownPrice:", err);
     return { success: false, error: err.message };
+  }
+}
+
+export async function updateLossRecord(input: {
+  id: string;
+  quantity: number;
+  lossType: LossTypeValue;
+  reason: string;
+  notes?: string;
+}) {
+  try {
+    const { company, user } = await resolveLossSessionContext();
+    const qty = Number(input.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return { success: false, error: "Informe uma quantidade válida (> 0)." };
+    }
+
+    const existing = await prisma.loss.findFirst({
+      where: { id: input.id, companyId: company.id },
+      include: { product: { select: { name: true, stock: true } } },
+    });
+    if (!existing) {
+      return { success: false, error: "Registro de avaria não encontrado." };
+    }
+
+    const lossType: LossTypeValue = ALLOWED_LOSS_TYPES.includes(input.lossType)
+      ? input.lossType
+      : "DISCARD";
+    // delta > 0 significa devolução ao estoque (ex.: diminuiu avaria de 5 para 2 => devolve 3)
+    const stockDelta = Number((Number(existing.quantity || 0) - qty).toFixed(3));
+
+    await prisma.$transaction(async (tx) => {
+      await tx.loss.update({
+        where: { id: existing.id },
+        data: {
+          quantity: qty,
+          lossType,
+          reason: input.reason.trim() || existing.reason,
+          notes: input.notes?.trim() || null,
+        },
+      });
+
+      if (Math.abs(stockDelta) > 0.0001) {
+        await tx.product.update({
+          where: { id: existing.productId },
+          data: {
+            stock: Number((Number(existing.product?.stock || 0) + stockDelta).toFixed(3)),
+          },
+        });
+      }
+    });
+
+    await logAudit({
+      operation: "LOSS_EDIT",
+      action: "UPDATE",
+      entity: "Loss",
+      entityId: existing.id,
+      oldValue: `${existing.product?.name} | Qtd: ${existing.quantity} | ${existing.lossType}`,
+      newValue: `${existing.product?.name} | Qtd: ${qty} | ${lossType}`,
+      companyId: company.id,
+      userId: user.id,
+    });
+
+    revalidatePath("/losses");
+    revalidatePath("/expirations");
+    revalidatePath("/stock");
+    revalidatePath("/reports");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao editar avaria." };
+  }
+}
+
+export async function deleteLossRecord(id: string) {
+  try {
+    const { company, user } = await resolveLossSessionContext();
+    const existing = await prisma.loss.findFirst({
+      where: { id, companyId: company.id },
+      include: { product: { select: { name: true, stock: true } } },
+    });
+    if (!existing) {
+      return { success: false, error: "Registro de avaria não encontrado." };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.product.update({
+        where: { id: existing.productId },
+        data: {
+          stock: Number((Number(existing.product?.stock || 0) + Number(existing.quantity || 0)).toFixed(3)),
+        },
+      });
+      await tx.loss.delete({ where: { id: existing.id } });
+    });
+
+    await logAudit({
+      operation: "LOSS_DELETE",
+      action: "DELETE",
+      entity: "Loss",
+      entityId: existing.id,
+      oldValue: `${existing.product?.name} | Qtd: ${existing.quantity} (${existing.receiptCode || "S/N"})`,
+      newValue: "DELETED + STOCK RESTORED",
+      companyId: company.id,
+      userId: user.id,
+    });
+
+    revalidatePath("/losses");
+    revalidatePath("/expirations");
+    revalidatePath("/stock");
+    revalidatePath("/reports");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao excluir avaria." };
   }
 }
 

@@ -1,9 +1,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// MATRIZ COMPLETA DE PERMISSÕES TÍPICAS DE SUPERMERCADO & PDV
+// MATRIZ COMPLETA DE PERMISSÕES DO SISTEMA (TODOS OS MÓDULOS + OPERAÇÕES)
 // ─────────────────────────────────────────────────────────────────────────────
 export const SUPERMARKET_PERMISSIONS = [
   // 1. Frente de Caixa & PDV
-  { code: "pdv.access", name: "Acesso ao PDV", module: "Frente de Caixa (PDV)", description: "Permite abrir o PDV e realizar login no caixa" },
+  { code: "pdv.access", name: "Acesso ao PDV Caixa", module: "Frente de Caixa (PDV)", description: "Permite abrir o PDV e realizar login no caixa" },
   { code: "pdv.sale", name: "Registrar Vendas", module: "Frente de Caixa (PDV)", description: "Passar itens no leitor, carrinho e receber pagamentos" },
   { code: "pdv.price_check", name: "Consulta de Preço (F4)", module: "Frente de Caixa (PDV)", description: "Consultar preços de mercadorias no terminal" },
   { code: "pdv.discount.limited", name: "Aplicar Desconto Padrão (até 5%)", module: "Frente de Caixa (PDV)", description: "Conceder descontos manuais dentro do limite do operador" },
@@ -18,44 +18,70 @@ export const SUPERMARKET_PERMISSIONS = [
   { code: "pdv.supervisor_auth", name: "Autorizar Liberações com PIN", module: "Frente de Caixa (PDV)", description: "Atuar como fiscal de caixa e liberar cancelamentos/descontos com PIN" },
   { code: "pdv.mobile", name: "PDV Mobile (Celular/Tablet)", module: "Frente de Caixa (PDV)", description: "Usar o PDV pelo celular ou tablet e enviar o cupom digital por WhatsApp, e-mail ou SMS" },
 
-  // 2. Estoque, Compras & Depósito
-  { code: "stock.view", name: "Consultar Estoque", module: "Estoque & Mercadológico", description: "Ver produtos cadastrados e saldo físico em estoque" },
-  { code: "stock.create_edit", name: "Cadastrar e Alterar Produtos", module: "Estoque & Mercadológico", description: "Cadastrar novos produtos, código de barras, NCM e tributação" },
-  { code: "stock.delete", name: "Excluir Produtos", module: "Estoque & Mercadológico", description: "Remover produtos do cadastro do supermercado" },
-  { code: "stock.costs.view", name: "Visualizar Custo de Compra", module: "Estoque & Mercadológico", description: "Ver preço de custo pago ao fornecedor e margem bruta" },
-  { code: "stock.pricing.change", name: "Alterar Preço de Venda", module: "Estoque & Mercadológico", description: "Modificar preços de venda na retaguarda e promoções" },
-  { code: "stock.inventory", name: "Realizar Inventário", module: "Estoque & Mercadológico", description: "Fazer contagem de estoque e ajustes de balanço" },
-  { code: "stock.invoices.import", name: "Entrada de Notas & XML", module: "Estoque & Mercadológico", description: "Importar XML de fornecedores e alimentar o estoque" },
-  { code: "stock.losses", name: "Lançar Quebras e Perdas", module: "Estoque & Mercadológico", description: "Registrar mercadorias avariadas, vencidas ou desossa" },
-  { code: "stock.labels", name: "Impressão de Etiquetas", module: "Estoque & Mercadológico", description: "Imprimir etiquetas de gôndola e cartazes de oferta" },
-  { code: "stock.suppliers", name: "Gerenciar Fornecedores", module: "Estoque & Mercadológico", description: "Cadastro e cotações com fornecedores" },
+  // 2. Vendas, Loja Online & Atendimento
+  { code: "sales.view", name: "Vendas & Histórico", module: "Vendas & Atendimento", description: "Acessar o módulo de Vendas e consultar cupons emitidos" },
+  { code: "sales.direct", name: "Venda Direta", module: "Vendas & Atendimento", description: "Realizar vendas diretas / pedidos de balcão fora do PDV" },
+  { code: "ecommerce.manage", name: "Cardápio Digital / Loja Online", module: "Vendas & Atendimento", description: "Gerenciar produtos, pedidos, fotos e promoções da loja online" },
+  { code: "distribution.orders", name: "Pedidos (Distribuição / Atacado)", module: "Vendas & Atendimento", description: "Gerenciar pedidos de distribuição, rotas e entregas" },
+  { code: "hotel.tabs", name: "Comandas / Quartos", module: "Vendas & Atendimento", description: "Abrir e gerenciar comandas e contas de quartos" },
+  { code: "contracts.manage", name: "Contratos de Venda", module: "Vendas & Atendimento", description: "Gerenciar contratos recorrentes e de fornecimento" },
+  { code: "crm.customers", name: "Clientes & CRM", module: "Vendas & Atendimento", description: "Acessar, cadastrar e editar clientes e crediário" },
 
-  // 3. Perecíveis & Balanças (Açougue / FLV / Padaria / Frios)
+  // 3. Estoque, Compras & Depósito
+  { code: "stock.view", name: "Estoque & Produtos", module: "Estoque & Mercadológico", description: "Ver produtos cadastrados e saldo físico em estoque" },
+  { code: "stock.create_edit", name: "Cadastrar e Alterar Produtos", module: "Estoque & Mercadológico", description: "Cadastrar novos produtos, código de barras, NCM e tributação" },
+  { code: "stock.delete", name: "Excluir Produtos", module: "Estoque & Mercadológico", description: "Remover produtos do cadastro" },
+  { code: "stock.categories", name: "Categorias (Mercadológico)", module: "Estoque & Mercadológico", description: "Gerenciar departamentos e categorias de produtos" },
+  { code: "stock.costs.view", name: "Visualizar Custo de Compra", module: "Estoque & Mercadológico", description: "Ver preço de custo pago ao fornecedor e margem bruta" },
+  { code: "stock.pricing.change", name: "Precificação & Margens", module: "Estoque & Mercadológico", description: "Modificar preços de venda na retaguarda e promoções" },
+  { code: "stock.inventory", name: "Balanço & Inventário", module: "Estoque & Mercadológico", description: "Fazer contagem de estoque e ajustes de balanço" },
+  { code: "stock.invoices.import", name: "Radar XML & Entrada de Notas", module: "Estoque & Mercadológico", description: "Importar XML de fornecedores e alimentar o estoque" },
+  { code: "stock.losses", name: "Avarias & Perdas", module: "Estoque & Mercadológico", description: "Registrar mercadorias avariadas, vencidas ou desossa" },
+  { code: "stock.expirations", name: "Controle de Validades", module: "Estoque & Mercadológico", description: "Acompanhar lotes perecíveis e vencimentos" },
+  { code: "stock.coi", name: "Operações de Estoque (COI)", module: "Estoque & Mercadológico", description: "Configurar e acompanhar operações internas de estoque" },
+  { code: "stock.labels", name: "Impressão de Etiquetas", module: "Estoque & Mercadológico", description: "Imprimir etiquetas de gôndola e cartazes de oferta" },
+  { code: "stock.suppliers", name: "Cadastro de Fornecedores", module: "Estoque & Mercadológico", description: "Cadastro e consulta de fornecedores" },
+  { code: "purchases.manage", name: "Pedidos de Compra & Cotações", module: "Estoque & Mercadológico", description: "Criar pedidos de compra, cotações e compras por fornecedor" },
+  { code: "production.manage", name: "Produção Própria", module: "Estoque & Mercadológico", description: "Gerenciar ordens de produção e fabricação própria" },
+  { code: "assets.manage", name: "Ativo Imobilizado", module: "Estoque & Mercadológico", description: "Controlar bens, equipamentos e comodatos" },
+
+  // 4. Perecíveis & Balanças
   { code: "scale.view", name: "Consultar Produtos de Balança", module: "Balanças & Perecíveis", description: "Ver produtos com código de balança (PLU pesáveis)" },
   { code: "scale.export", name: "Exportar Carga Toledo MGV6", module: "Balanças & Perecíveis", description: "Gerar arquivo ITENSMGV.TXT para carga das balanças Prix" },
   { code: "scale.config", name: "Configurar Parâmetros de Balança", module: "Balanças & Perecíveis", description: "Definir departamentos, dias de validade e setores" },
 
-  // 4. Financeiro & Tesouraria
+  // 5. Restaurante & Cozinha
+  { code: "restaurant.pdv", name: "PDV Touch & Mesas", module: "Restaurante & Cozinha", description: "Acessar o atendimento por mesas e comandas do restaurante" },
+  { code: "restaurant.kds", name: "Cozinha (KDS)", module: "Restaurante & Cozinha", description: "Visualizar e gerenciar fila de preparo na cozinha" },
+  { code: "restaurant.recipes", name: "Fichas Técnicas", module: "Restaurante & Cozinha", description: "Cadastrar receitas e fichas técnicas de preparo" },
+
+  // 6. Financeiro & Tesouraria
+  { code: "finance.payables", name: "Financeiro Completo (Pagar/Receber)", module: "Financeiro & Faturamento", description: "Acessar o módulo Financeiro, fluxo de caixa, contas a pagar e receber" },
+  { code: "finance.reconciliation", name: "Conciliação Bancária", module: "Financeiro & Faturamento", description: "Acessar a tela de Conciliação Bancária, OFX e extratos" },
+  { code: "finance.cash_closings", name: "Fechamento & Tesouraria", module: "Financeiro & Faturamento", description: "Acessar fechamentos de caixa e tesouraria" },
   { code: "finance.cash_audit", name: "Auditoria & Conferência de Caixas", module: "Financeiro & Faturamento", description: "Conferir fechamento cego de caixas e diferenças de valores" },
   { code: "finance.pos_conciliation", name: "Conciliação de Cartões POS / TEF", module: "Financeiro & Faturamento", description: "Conferência de taxas de maquinetas e comprovantes" },
-  { code: "finance.payables", name: "Contas a Pagar e Receber", module: "Financeiro & Faturamento", description: "Gestão de despesas, boletos e recebimentos" },
-  { code: "finance.reports", name: "Relatórios de Vendas e Faturamento", module: "Financeiro & Faturamento", description: "Ver relatórios de faturamento diário, mensal e formas de pagamento" },
+  { code: "finance.reports", name: "Relatórios & BI", module: "Financeiro & Faturamento", description: "Acessar a central de Relatórios, DRE, faturamento e exportação PDF" },
   { code: "finance.profit", name: "Lucro & DRE da Loja", module: "Financeiro & Faturamento", description: "Visualizar margem líquida, lucratividade e DRE" },
 
-  // 5. Fiscal (NFC-e / NF-e)
+  // 7. Fiscal (NFC-e / NF-e)
+  { code: "fiscal.central", name: "Central Fiscal & SEFAZ", module: "Fiscal & Tributário", description: "Acessar a Central Fiscal, notas emitidas e monitoramento SEFAZ" },
+  { code: "fiscal.decretos", name: "Decretos AL & NCMs", module: "Fiscal & Tributário", description: "Consultar e gerenciar decretos estaduais e regras de NCM" },
   { code: "fiscal.emit", name: "Emissão de NFC-e / NF-e", module: "Fiscal & Tributário", description: "Emitir cupons fiscais e notas fiscais eletrônicas" },
   { code: "fiscal.cancel", name: "Cancelar Documentos Fiscais", module: "Fiscal & Tributário", description: "Cancelar notas emitidas dentro do prazo legal da SEFAZ" },
   { code: "fiscal.inutilization", name: "Inutilizar Numeração Fiscal", module: "Fiscal & Tributário", description: "Inutilizar quebra de sequência numérica de notas" },
   { code: "fiscal.config", name: "Configurações Fiscais & Certificado", module: "Fiscal & Tributário", description: "Configurar Certificado Digital A1, CSC e ambiente de emissão" },
 
-  // 6. Configurações & Gestão
+  // 8. Tarefas, Manuais & Configurações
+  { code: "tasks.manage", name: "Tarefas & Agenda", module: "Manuais & Tarefas", description: "Acessar o calendário de tarefas e lembretes da equipe" },
+  { code: "pops.view", name: "POPs & Manuais", module: "Manuais & Tarefas", description: "Visualizar procedimentos operacionais padrão e manuais" },
   { code: "settings.users", name: "Gerenciar Usuários & Permissões", module: "Configurações & Acesso", description: "Criar colaboradores, alterar cargos, PINs e permissões" },
   { code: "settings.terminals", name: "Gerenciar Terminais PDV", module: "Configurações & Acesso", description: "Cadastrar e gerar códigos de ativação de caixas" },
   { code: "settings.stores", name: "Gerenciar Lojas & Filiais", module: "Configurações & Acesso", description: "Cadastro e parâmetros das lojas da rede" },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GRUPOS DE SETORES PRÉ-DEFINIDOS DE SUPERMERCADO
+// GRUPOS DE SETORES PRÉ-DEFINIDOS
 // ─────────────────────────────────────────────────────────────────────────────
 export const SUPERMARKET_DEFAULT_ROLES = [
   {
@@ -74,7 +100,9 @@ export const SUPERMARKET_DEFAULT_ROLES = [
       "pdv.supplement",
       "pdv.closing",
       "fiscal.emit",
-    ]
+      "tasks.manage",
+      "pops.view",
+    ],
   },
   {
     key: "SUPERVISOR",
@@ -97,8 +125,12 @@ export const SUPERMARKET_DEFAULT_ROLES = [
       "pdv.reprint",
       "pdv.offline_force",
       "pdv.supervisor_auth",
+      "sales.view",
+      "crm.customers",
       "fiscal.emit",
-    ]
+      "tasks.manage",
+      "pops.view",
+    ],
   },
   {
     key: "STOCKIST",
@@ -110,12 +142,19 @@ export const SUPERMARKET_DEFAULT_ROLES = [
     permissionCodes: [
       "stock.view",
       "stock.create_edit",
+      "stock.categories",
       "stock.inventory",
       "stock.invoices.import",
       "stock.losses",
+      "stock.expirations",
+      "stock.coi",
       "stock.labels",
       "stock.suppliers",
-    ]
+      "purchases.manage",
+      "production.manage",
+      "tasks.manage",
+      "pops.view",
+    ],
   },
   {
     key: "SCALE_SECTOR",
@@ -127,56 +166,132 @@ export const SUPERMARKET_DEFAULT_ROLES = [
     permissionCodes: [
       "stock.view",
       "stock.losses",
+      "stock.expirations",
       "stock.labels",
       "scale.view",
       "scale.export",
       "scale.config",
-    ]
+      "tasks.manage",
+      "pops.view",
+    ],
   },
   {
     key: "FINANCIAL",
     name: "Financeiro & Faturamento",
     sector: "Tesouraria & Fiscal",
-    description: "Conferência cega de sangrias e gavetas dos operadores, conciliação de maquinetas de cartões, contas a pagar e controle de notas fiscais.",
+    description: "Conferência cega de sangrias e gavetas dos operadores, conciliação bancária e de cartões, contas a pagar/receber e controle de notas fiscais.",
     color: "purple",
     isSystem: true,
     permissionCodes: [
+      "sales.view",
+      "sales.direct",
+      "crm.customers",
       "finance.cash_audit",
+      "finance.cash_closings",
       "finance.pos_conciliation",
+      "finance.reconciliation",
       "finance.payables",
       "finance.reports",
+      "finance.profit",
+      "fiscal.central",
+      "fiscal.decretos",
       "fiscal.emit",
       "fiscal.cancel",
       "fiscal.inutilization",
-    ]
+      "stock.invoices.import",
+      "stock.suppliers",
+      "purchases.manage",
+      "tasks.manage",
+      "pops.view",
+    ],
   },
   {
     key: "MANAGER",
-    name: "Gerente Geral de Loja",
-    sector: "Gerência & Operações",
-    description: "Gestão operacional ampla da unidade. Altera preços de venda e margens, cadastra operadores, visualiza relatórios de faturamento e lucros da loja.",
+    name: "Gerente Geral da Loja",
+    sector: "Gerência",
+    description: "Acesso amplo aos módulos operacionais, estoque, compras, vendas, financeiro, relatórios e tarefas.",
     color: "indigo",
     isSystem: true,
     permissionCodes: [
-      "pdv.access", "pdv.sale", "pdv.price_check", "pdv.discount.limited", "pdv.discount.unlimited",
-      "pdv.cancel_item", "pdv.cancel_sale", "pdv.withdrawal", "pdv.supplement", "pdv.closing",
-      "pdv.reprint", "pdv.offline_force", "pdv.supervisor_auth",
-      "stock.view", "stock.create_edit", "stock.costs.view", "stock.pricing.change", "stock.inventory",
-      "stock.invoices.import", "stock.losses", "stock.labels", "stock.suppliers",
-      "scale.view", "scale.export", "scale.config",
-      "finance.cash_audit", "finance.pos_conciliation", "finance.payables", "finance.reports", "finance.profit",
-      "fiscal.emit", "fiscal.cancel", "fiscal.inutilization",
-      "settings.users", "settings.terminals"
-    ]
+      "pdv.access",
+      "pdv.sale",
+      "pdv.price_check",
+      "pdv.discount.limited",
+      "pdv.discount.unlimited",
+      "pdv.cancel_item",
+      "pdv.cancel_sale",
+      "pdv.withdrawal",
+      "pdv.supplement",
+      "pdv.closing",
+      "pdv.reprint",
+      "pdv.offline_force",
+      "pdv.supervisor_auth",
+      "sales.view",
+      "sales.direct",
+      "ecommerce.manage",
+      "distribution.orders",
+      "hotel.tabs",
+      "contracts.manage",
+      "crm.customers",
+      "stock.view",
+      "stock.create_edit",
+      "stock.categories",
+      "stock.costs.view",
+      "stock.pricing.change",
+      "stock.inventory",
+      "stock.invoices.import",
+      "stock.losses",
+      "stock.expirations",
+      "stock.coi",
+      "stock.labels",
+      "stock.suppliers",
+      "purchases.manage",
+      "production.manage",
+      "assets.manage",
+      "scale.view",
+      "scale.export",
+      "scale.config",
+      "restaurant.pdv",
+      "restaurant.kds",
+      "restaurant.recipes",
+      "finance.cash_audit",
+      "finance.cash_closings",
+      "finance.pos_conciliation",
+      "finance.reconciliation",
+      "finance.payables",
+      "finance.reports",
+      "finance.profit",
+      "fiscal.central",
+      "fiscal.decretos",
+      "fiscal.emit",
+      "fiscal.cancel",
+      "fiscal.inutilization",
+      "tasks.manage",
+      "pops.view",
+    ],
+  },
+  {
+    key: "VIEWER",
+    name: "Usuário de Consulta",
+    sector: "Auditoria / Consulta",
+    description: "Visualização básica de estoque, vendas e relatórios sem alterações críticas.",
+    color: "sky",
+    isSystem: true,
+    permissionCodes: [
+      "sales.view",
+      "stock.view",
+      "finance.reports",
+      "tasks.manage",
+      "pops.view",
+    ],
   },
   {
     key: "ADMIN",
-    name: "Administrador / Proprietário",
-    sector: "Diretoria & Matriz",
-    description: "Acesso total irrestrito a todas as funcionalidades do sistema, certificados digitais, multi-lojas e auditoria.",
+    name: "Administrador Geral",
+    sector: "Diretoria / TI",
+    description: "Acesso irrestrito a todas as lojas, configurações fiscais, parâmetros do sistema, usuários e auditoria.",
     color: "violet",
     isSystem: true,
-    permissionCodes: "ALL"
-  }
+    permissionCodes: "ALL",
+  },
 ];
-

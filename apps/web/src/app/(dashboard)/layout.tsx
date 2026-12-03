@@ -1,5 +1,6 @@
 import { getTenantTheme } from "@/actions/theme";
 import { getCompanyModulesConfig } from "@/actions/modules";
+import { listStores } from "@/actions/stores";
 import { getSession } from "@/lib/session";
 import { validateActiveSession } from "@/actions/auth";
 import { getUserEffectivePermissions } from "@/lib/permissions";
@@ -39,20 +40,27 @@ export default async function DashboardLayout({
     redirect("/pdv");
   }
 
-  // ADMIN e SuperAdmin têm acesso total; os demais dependem estritamente da permissão "pdv.mobile".
-  // A consulta roda em paralelo com as demais, sem aumentar o tempo de espera.
-  const mobilePdvPromise: Promise<boolean> =
+  // ADMIN e SuperAdmin têm acesso total; os demais carregam suas permissões efetivas (perfil + overrides).
+  const effectivePermissions: string[] =
     session.role === "ADMIN" || Boolean(session.isSuperAdmin)
-      ? Promise.resolve(true)
-      : getUserEffectivePermissions(session.userId)
-        .then((perms) => perms.includes("pdv.mobile"))
-        .catch(() => false);
+      ? []
+      : await getUserEffectivePermissions(session.userId).catch(() => []);
 
-  const [{ theme }, { activeModules, operationTypes }, canMobilePdv] = await Promise.all([
+  const canMobilePdv =
+    session.role === "ADMIN" ||
+    Boolean(session.isSuperAdmin) ||
+    effectivePermissions.includes("pdv.mobile");
+
+  const [{ theme }, { activeModules, operationTypes }, storesRes] = await Promise.all([
     getTenantTheme(),
     getCompanyModulesConfig(),
-    mobilePdvPromise,
+    listStores(),
   ]);
+
+  const tenantStores = (storesRes.stores || []).map((s: any) => ({
+    id: String(s.id),
+    name: String(s.tradeName || s.name),
+  }));
 
   const userInitials = session.name.substring(0, 2).toUpperCase();
   const userName = session.name;
@@ -76,8 +84,10 @@ export default async function DashboardLayout({
       activeModules={activeModules}
       operationTypes={operationTypes}
       canMobilePdv={canMobilePdv}
+      effectivePermissions={effectivePermissions}
       isMasterEligible={isMasterEligible}
       isCristiano={isCristiano}
+      stores={tenantStores}
     >
       {children}
     </DrawerLayout>

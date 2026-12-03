@@ -1,11 +1,17 @@
 // Cybertech PDV - Offline Service Worker
-const CACHE_NAME = "cybertech-pdv-v3";
+const CACHE_NAME = "cybertech-pdv-v4";
+const IS_LOCALHOST =
+  self.location.hostname === "localhost" || self.location.hostname === "127.0.0.1";
 const OFFLINE_URLS = [
   "/pdv",
   "/icon.png",
 ];
 
 self.addEventListener("install", (event) => {
+  if (IS_LOCALHOST) {
+    self.skipWaiting();
+    return;
+  }
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(OFFLINE_URLS).catch((err) => {
@@ -21,7 +27,7 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME) {
+          if (IS_LOCALHOST || key !== CACHE_NAME) {
             return caches.delete(key);
           }
         })
@@ -31,6 +37,7 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (IS_LOCALHOST) return;
   const req = event.request;
   const url = new URL(req.url);
 

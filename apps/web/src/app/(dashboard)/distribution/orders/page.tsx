@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { ClipboardList, Plus, Search, Filter, Truck, CheckCircle2, Clock, AlertTriangle, ArrowRight, User, Calendar, FileText, X } from "lucide-react";
+import { ClipboardList, Plus, Search, Filter, Truck, CheckCircle2, Clock, AlertTriangle, ArrowRight, User, Calendar, FileText, X, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { getB2BOrders, createB2BOrder, updateB2BOrderStatus } from "@/actions/distributionOrder";
+import { getB2BOrders, createB2BOrder, updateB2BOrderStatus, updateB2BOrder, deleteB2BOrder } from "@/actions/distributionOrder";
 import { getPricingData } from "@/actions/pricing";
 import { getSellers } from "@/actions/seller";
 
@@ -40,6 +40,18 @@ export default function B2BOrdersPage() {
   const [itemUnitPrice, setItemUnitPrice] = useState("");
   const [orderItems, setOrderItems] = useState<any[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<{
+    id: string;
+    customerName: string;
+    paymentTerm: string;
+    freightType: string;
+    notes: string;
+    status: string;
+    discount: string;
+  } | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [bulkOrderBusy, setBulkOrderBusy] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -134,6 +146,61 @@ export default function B2BOrdersPage() {
     loadData();
   };
 
+  const handleSaveOrderEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder) return;
+    setSavingOrder(true);
+    const res = await updateB2BOrder({
+      orderId: editingOrder.id,
+      customerName: editingOrder.customerName,
+      paymentTerm: editingOrder.paymentTerm,
+      freightType: editingOrder.freightType,
+      notes: editingOrder.notes,
+      status: editingOrder.status,
+      discount: parseFloat(editingOrder.discount || "0"),
+    });
+    setSavingOrder(false);
+    if (!res.success) {
+      alert(res.error || "Erro ao editar pedido.");
+      return;
+    }
+    setEditingOrder(null);
+    loadData();
+  };
+
+  const handleDeleteOrder = async (o: any) => {
+    if (!confirm(`Excluir definitivamente o pedido "${o.orderNumber || o.id.slice(0, 8)}"?`)) return;
+    const res = await deleteB2BOrder(o.id);
+    if (!res.success) {
+      alert(res.error || "Erro ao excluir pedido.");
+      return;
+    }
+    loadData();
+  };
+
+  const handleBulkOrderStatus = async (nextStatus: string) => {
+    if (!nextStatus || selectedOrderIds.length === 0) return;
+    setBulkOrderBusy(true);
+    for (const id of selectedOrderIds) {
+      await updateB2BOrderStatus(id, nextStatus);
+    }
+    setBulkOrderBusy(false);
+    setSelectedOrderIds([]);
+    loadData();
+  };
+
+  const handleBulkDeleteOrders = async () => {
+    if (selectedOrderIds.length === 0) return;
+    if (!confirm(`Excluir definitivamente ${selectedOrderIds.length} pedido(s) marcado(s)?`)) return;
+    setBulkOrderBusy(true);
+    for (const id of selectedOrderIds) {
+      await deleteB2BOrder(id);
+    }
+    setBulkOrderBusy(false);
+    setSelectedOrderIds([]);
+    loadData();
+  };
+
   const orderTotalCalculated = orderItems.reduce((acc, item) => acc + item.total, 0);
 
   const filteredOrders = orders.filter((o) => {
@@ -201,10 +268,61 @@ export default function B2BOrdersPage() {
 
       {/* Tabela de Pedidos */}
       <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
+        {selectedOrderIds.length > 0 && (
+          <div className="px-4 py-2.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-black text-blue-900">
+              {selectedOrderIds.length} pedido(s) marcado(s)
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                defaultValue=""
+                disabled={bulkOrderBusy}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  handleBulkOrderStatus(e.target.value);
+                  e.target.value = "";
+                }}
+                className="bg-white border border-blue-300 text-blue-700 font-bold rounded-xl px-3 py-1.5 cursor-pointer"
+              >
+                <option value="">Alterar Status em Lote...</option>
+                <option value="CONFIRMED">Aprovado</option>
+                <option value="PICKING">Em Separação</option>
+                <option value="INVOICED">Faturado</option>
+                <option value="DELIVERED">Entregue</option>
+                <option value="CANCELED">Cancelado</option>
+              </select>
+              <button
+                type="button"
+                disabled={bulkOrderBusy}
+                onClick={handleBulkDeleteOrders}
+                className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 size={12} /> Excluir Marcados ({selectedOrderIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedOrderIds([])}
+                className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 font-bold cursor-pointer"
+              >
+                Limpar
+              </button>
+            </div>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="text-gray-500 uppercase tracking-wider border-b border-gray-200 text-[10px] bg-gray-50 font-bold">
+                <th className="py-3 px-3 w-10 text-center">
+                  <input
+                    type="checkbox"
+                    checked={filteredOrders.length > 0 && filteredOrders.every((o) => selectedOrderIds.includes(o.id))}
+                    onChange={(e) =>
+                      setSelectedOrderIds(e.target.checked ? filteredOrders.map((o) => o.id) : [])
+                    }
+                    className="rounded text-blue-600 cursor-pointer"
+                  />
+                </th>
                 <th className="py-3 px-4">Nº Pedido</th>
                 <th className="py-3 px-4">Cliente / Info</th>
                 <th className="py-3 px-4">Vendedor</th>
@@ -217,21 +335,34 @@ export default function B2BOrdersPage() {
             <tbody className="divide-y divide-gray-100">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-gray-400 font-medium">
+                  <td colSpan={8} className="py-12 text-center text-gray-400 font-medium">
                     Carregando pedidos B2B...
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-gray-400 font-medium">
+                  <td colSpan={8} className="py-12 text-center text-gray-400 font-medium">
                     Nenhum pedido B2B encontrado.
                   </td>
                 </tr>
               ) : (
                 filteredOrders.map((o) => {
                   const badge = STATUS_BADGES[o.status] || { label: o.status, color: "bg-gray-100 text-gray-600" };
+                  const isChecked = selectedOrderIds.includes(o.id);
                   return (
-                    <tr key={o.id} className="hover:bg-blue-50/40 transition-colors">
+                    <tr key={o.id} className={`hover:bg-blue-50/40 transition-colors ${isChecked ? "bg-blue-50/60" : ""}`}>
+                      <td className="py-3.5 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) =>
+                            setSelectedOrderIds((prev) =>
+                              e.target.checked ? [...prev, o.id] : prev.filter((id) => id !== o.id)
+                            )
+                          }
+                          className="rounded text-blue-600 cursor-pointer"
+                        />
+                      </td>
                       <td className="py-3.5 px-4 font-mono font-bold text-blue-600">
                         {o.orderNumber || `#${o.id.substring(0, 8)}`}
                         <span className="block text-[10px] text-gray-400 font-normal">
@@ -239,7 +370,7 @@ export default function B2BOrdersPage() {
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-gray-900">{o.customer?.name || "Cliente Balcão B2B"}</div>
+                        <div className="font-bold text-gray-900">{o.customer?.name || o.customerName || "Cliente Balcão B2B"}</div>
                         {o.notes && <div className="text-[10px] text-gray-500 line-clamp-1">{o.notes}</div>}
                       </td>
                       <td className="py-3.5 px-4 text-gray-700 font-medium">
@@ -257,21 +388,49 @@ export default function B2BOrdersPage() {
                           {badge.label}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-center">
-                        <select
-                          value={o.status}
-                          onChange={(e) => handleStatusChange(o.id, e.target.value)}
-                          className="bg-gray-50 border border-gray-200 text-gray-800 text-[11px] rounded-lg px-2.5 py-1 outline-none font-medium"
-                        >
-                          <option value="DRAFT">Rascunho</option>
-                          <option value="CONFIRMED">Aprovado</option>
-                          <option value="PICKING">Em Separação</option>
-                          <option value="PICKED">Separado</option>
-                          <option value="INVOICED">Faturado</option>
-                          <option value="IN_TRANSIT">Em Transporte</option>
-                          <option value="DELIVERED">Entregue</option>
-                          <option value="CANCELED">Cancelado</option>
-                        </select>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <select
+                            value={o.status}
+                            onChange={(e) => handleStatusChange(o.id, e.target.value)}
+                            className="bg-gray-50 border border-gray-200 text-gray-800 text-[11px] rounded-lg px-2.5 py-1 outline-none font-medium"
+                          >
+                            <option value="DRAFT">Rascunho</option>
+                            <option value="CONFIRMED">Aprovado</option>
+                            <option value="PICKING">Em Separação</option>
+                            <option value="PICKED">Separado</option>
+                            <option value="INVOICED">Faturado</option>
+                            <option value="IN_TRANSIT">Em Transporte</option>
+                            <option value="DELIVERED">Entregue</option>
+                            <option value="CANCELED">Cancelado</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingOrder({
+                                id: o.id,
+                                customerName: o.customer?.name || o.customerName || "",
+                                paymentTerm: o.paymentTerm || "30 dias",
+                                freightType: o.freightType || "CIF",
+                                notes: o.notes || "",
+                                status: o.status || "CONFIRMED",
+                                discount: String(o.discount || 0),
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
+                            title="Editar pedido"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOrder(o)}
+                            className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                            title="Excluir pedido"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -459,6 +618,109 @@ export default function B2BOrdersPage() {
                   className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2.5 rounded-xl text-xs shadow-md shadow-blue-500/20 disabled:opacity-50"
                 >
                   {submitting ? "Gerando Pedido..." : "Confirmar Pedido B2B"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingOrder && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-3xl p-6 max-w-md w-full shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setEditingOrder(null)}
+              className="absolute top-4 right-4 p-1.5 text-gray-400 hover:text-gray-700 rounded-xl hover:bg-gray-100 cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+            <h2 className="text-base font-black text-gray-900 mb-4">Editar Pedido</h2>
+            <form onSubmit={handleSaveOrderEdit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-gray-600 uppercase mb-1">Nome do Cliente</label>
+                <input
+                  type="text"
+                  value={editingOrder.customerName}
+                  onChange={(e) => setEditingOrder({ ...editingOrder, customerName: e.target.value })}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-medium"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Prazo</label>
+                  <input
+                    type="text"
+                    value={editingOrder.paymentTerm}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, paymentTerm: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Frete</label>
+                  <select
+                    value={editingOrder.freightType}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, freightType: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="CIF">CIF</option>
+                    <option value="FOB">FOB</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Desconto (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editingOrder.discount}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, discount: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-600 uppercase mb-1">Status</label>
+                  <select
+                    value={editingOrder.status}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, status: e.target.value })}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
+                  >
+                    <option value="DRAFT">Rascunho</option>
+                    <option value="CONFIRMED">Aprovado</option>
+                    <option value="PICKING">Em Separação</option>
+                    <option value="PICKED">Separado</option>
+                    <option value="INVOICED">Faturado</option>
+                    <option value="IN_TRANSIT">Em Transporte</option>
+                    <option value="DELIVERED">Entregue</option>
+                    <option value="CANCELED">Cancelado</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-gray-600 uppercase mb-1">Observações</label>
+                <input
+                  type="text"
+                  value={editingOrder.notes}
+                  onChange={(e) => setEditingOrder({ ...editingOrder, notes: e.target.value })}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
+                />
+              </div>
+              <div className="pt-2 border-t border-gray-100 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingOrder(null)}
+                  className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOrder}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {savingOrder ? "Salvando..." : "Salvar Pedido"}
                 </button>
               </div>
             </form>

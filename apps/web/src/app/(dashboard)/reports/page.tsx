@@ -29,7 +29,10 @@ import {
   Archive,
   Truck,
   ShieldCheck,
+  Loader2,
+  FileSpreadsheet,
 } from "lucide-react";
+import { downloadManualInventoryExcel } from "@/lib/excel-export";
 import {
   getAllReportsDashboardData,
   createComodatoLoan,
@@ -40,6 +43,8 @@ import {
   getProductionByUserReport,
   getExpirationsReport,
   getPriceChangesReport,
+  getMonthlyAndStockValuationReports,
+  getPeriodSummaryReport,
 } from "@/actions/reports";
 import { listDeletedSalesAuditAdmin, DeletedSaleAuditRecord } from "@/actions/salesAdmin";
 import { getPurchasesBySupplierReport } from "@/actions/purchasesReport";
@@ -59,20 +64,85 @@ type ReportTabId =
   | "notas-apagadas"
   | "compras-fornecedor"
   | "auditoria-logs"
-  | "pagar-receber-curto-prazo";
+  | "pagar-receber-curto-prazo"
+  | "entradas-mensais"
+  | "vendas-mensais"
+  | "entradas-x-vendas"
+  | "valor-estoque-vendas"
+  | "resumo-periodo";
 
 export default function ReportsPage() {
   const [activeTab, setActiveTab] = useState<ReportTabId>("dre-comparativo");
   const [loading, setLoading] = useState(true);
+  const [reportsError, setReportsError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
   // Dados carregados do banco
   const [customers, setCustomers] = useState<any[]>([]);
+  const [companyInfo, setCompanyInfo] = useState<{
+    name: string;
+    tradeName: string;
+    document: string;
+    ie: string;
+    phone: string;
+    email: string;
+    address: string;
+    logoUrl: string | null;
+  } | null>(null);
   const [resaleSales, setResaleSales] = useState<any[]>([]);
   const [stockReport, setStockReport] = useState<any[]>([]);
   const [comodatos, setComodatos] = useState<any[]>([]);
   const [comodatoAssets, setComodatoAssets] = useState<any[]>([]);
   const [dreComparison, setDreComparison] = useState<any>(null);
+  const [monthlyReportsData, setMonthlyReportsData] = useState<any>(null);
+  const [selectedEntryMonth, setSelectedEntryMonth] = useState<string>("ALL");
+  const [selectedEntryOrigin, setSelectedEntryOrigin] = useState<string>("ALL");
+  const [selectedCompMonth, setSelectedCompMonth] = useState<string>("");
+  const [monthlyStartDate, setMonthlyStartDate] = useState<string>("");
+  const [monthlyEndDate, setMonthlyEndDate] = useState<string>("");
+  const [loadingMonthlyReports, setLoadingMonthlyReports] = useState<boolean>(false);
+
+  const reloadMonthlyReports = async (startVal = monthlyStartDate, endVal = monthlyEndDate) => {
+    setLoadingMonthlyReports(true);
+    try {
+      const monthlyRes = await getMonthlyAndStockValuationReports({
+        startDate: startVal || undefined,
+        endDate: endVal || undefined,
+      });
+      if (monthlyRes.success) {
+        setMonthlyReportsData(monthlyRes);
+        if (monthlyRes.previousMonthKey && !selectedCompMonth) {
+          setSelectedCompMonth(monthlyRes.previousMonthKey);
+        }
+      }
+    } finally {
+      setLoadingMonthlyReports(false);
+    }
+  };
+  const [valuationSearch, setValuationSearch] = useState<string>("");
+  const [valuationOnlyPositive, setValuationOnlyPositive] = useState<boolean>(true);
+  const [periodStart, setPeriodStart] = useState<string>(() => {
+    const d = new Date();
+    const prev = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}-01`;
+  });
+  const [periodEnd, setPeriodEnd] = useState<string>(() => {
+    const d = new Date();
+    const lastPrev = new Date(d.getFullYear(), d.getMonth(), 0);
+    return `${lastPrev.getFullYear()}-${String(lastPrev.getMonth() + 1).padStart(2, "0")}-${String(lastPrev.getDate()).padStart(2, "0")}`;
+  });
+  const [periodReport, setPeriodReport] = useState<any>(null);
+  const [loadingPeriodReport, setLoadingPeriodReport] = useState(false);
+
+  const loadPeriodSummary = async (sDate = periodStart, eDate = periodEnd) => {
+    setLoadingPeriodReport(true);
+    try {
+      const res = await getPeriodSummaryReport({ startDate: sDate, endDate: eDate });
+      if (res.success) setPeriodReport(res);
+    } finally {
+      setLoadingPeriodReport(false);
+    }
+  };
 
   // Dados das 3 novas abas reais
   const [lossesRows, setLossesRows] = useState<any[]>([]);
@@ -237,43 +307,74 @@ export default function ReportsPage() {
 
   async function loadAll() {
     setLoading(true);
+    setReportsError(null);
     try {
-      const [res, lossRes, prodRes, expRes] = await Promise.all([
-        getAllReportsDashboardData(),
-        getLossesReport(),
-        getProductionByUserReport(),
-        getExpirationsReport(),
-      ]);
-      if (res.success) {
-        setCustomers(res.customers || []);
-        setResaleSales(res.resaleSales || []);
-        setStockReport(res.stockReport || []);
-        setStockSectionsList(res.stockSections || []);
-        setStockSuppliersList(res.stockSuppliers || []);
-        setComodatos(res.comodatos || []);
-        setComodatoAssets(res.comodatoAssets || []);
-        setDreComparison(res.dreComparison || null);
+      const [resSettled, lossSettled, prodSettled, expSettled, monthlySettled] =
+        await Promise.allSettled([
+          getAllReportsDashboardData(),
+          getLossesReport(),
+          getProductionByUserReport(),
+          getExpirationsReport(),
+          getMonthlyAndStockValuationReports(),
+        ]);
 
-        const initialCounted: Record<string, string> = {};
-        (res.stockReport || []).forEach((item: any) => {
-          initialCounted[item.id] = String(item.currentStock);
-        });
-        setCountedMap(initialCounted);
+      if (resSettled.status === "fulfilled") {
+        const res = resSettled.value;
+        if (res.success) {
+          setCustomers(res.customers || []);
+          if ((res as any).companyInfo) setCompanyInfo((res as any).companyInfo);
+          setResaleSales(res.resaleSales || []);
+          setStockReport(res.stockReport || []);
+          setStockSectionsList(res.stockSections || []);
+          setStockSuppliersList(res.stockSuppliers || []);
+          setComodatos(res.comodatos || []);
+          setComodatoAssets(res.comodatoAssets || []);
+          setDreComparison(res.dreComparison || null);
+          if (!res.dreComparison) {
+            setReportsError("DRE Comparativo retornou vazio para a empresa ativa.");
+          }
+
+          const initialCounted: Record<string, string> = {};
+          (res.stockReport || []).forEach((item: any) => {
+            initialCounted[item.id] = String(item.currentStock);
+          });
+          setCountedMap(initialCounted);
+        } else {
+          setDreComparison(null);
+          setReportsError((res as any).error || "Não foi possível carregar os dados da DRE.");
+        }
+      } else {
+        setDreComparison(null);
+        setReportsError(resSettled.reason?.message || "Erro ao carregar dados da DRE.");
       }
-      if (lossRes.success) {
+
+      if (lossSettled.status === "fulfilled" && lossSettled.value.success) {
+        const lossRes = lossSettled.value;
         setLossesRows(lossRes.rows || []);
         setLossesUsers(lossRes.users || []);
         if (lossRes.summary) setLossesSummary(lossRes.summary);
       }
-      if (prodRes.success) {
+      if (prodSettled.status === "fulfilled" && prodSettled.value.success) {
+        const prodRes = prodSettled.value;
         setProdByUser(prodRes.byUser || []);
         setProdLogs(prodRes.logs || []);
         setProdUsers(prodRes.users || []);
       }
-      if (expRes.success) {
+      if (expSettled.status === "fulfilled" && expSettled.value.success) {
+        const expRes = expSettled.value;
         setExpItems(expRes.items || []);
         if (expRes.summary) setExpSummary(expRes.summary);
       }
+      if (monthlySettled.status === "fulfilled" && monthlySettled.value.success) {
+        const monthlyRes = monthlySettled.value;
+        setMonthlyReportsData(monthlyRes);
+        if (monthlyRes.previousMonthKey) {
+          setSelectedCompMonth(monthlyRes.previousMonthKey);
+        }
+      }
+      void loadPeriodSummary();
+    } catch (err: any) {
+      setReportsError(err?.message || "Falha ao carregar relatórios.");
     } finally {
       setLoading(false);
     }
@@ -364,6 +465,42 @@ export default function ReportsPage() {
     });
   }
 
+  // Exportação em Excel (.xls) da Folha de Conferência Diária para contagem manual
+  function handleExportDailyCountExcel() {
+    const filteredItems = stockReport.filter((item) =>
+      auditTypeFilter === "ALL" ? true : item.itemType === auditTypeFilter
+    );
+    const dateSlug = new Date().toISOString().slice(0, 10);
+    const filterLabel =
+      auditTypeFilter === "ALL"
+        ? "Todos os Itens (Estoque, Insumos e Porções)"
+        : auditTypeFilter === "INSUMO"
+        ? "Apenas Insumos / Matéria-Prima"
+        : auditTypeFilter === "PORCAO"
+        ? "Apenas Porções / Produção Própria"
+        : "Apenas Mercadorias de Revenda";
+
+    downloadManualInventoryExcel({
+      filename: `conferencia-balanco-contagem-manual-${dateSlug}.xls`,
+      title: "CONFERÊNCIA FÍSICA / BALANÇO (CONTAGEM MANUAL)",
+      subtitle: `Filtro: ${filterLabel}`,
+      company: companyInfo,
+      rows: filteredItems.map((item) => ({
+        code: item.code,
+        barcode: item.barcode || null,
+        name: item.name,
+        category:
+          item.itemType === "INSUMO"
+            ? "Insumo / Matéria-Prima"
+            : item.itemType === "PORCAO"
+            ? "Porção / Produção Própria"
+            : item.section || "Revenda",
+        unit: item.unit,
+        systemStock: Number(item.currentStock || 0),
+      })),
+    });
+  }
+
   // Impressão de Folha de Conferência Diária (Estoque / Insumos / Porção) para Prancheta
   function handlePrintDailyCountWorksheet() {
     const filteredItems = stockReport.filter((item) =>
@@ -421,7 +558,10 @@ export default function ReportsPage() {
               }</b></p>
             </div>
             <div style="text-align:right;font-size:12px;">
-              <div><b>CYBERTECH RP</b></div>
+              <div><b>${companyInfo?.tradeName || companyInfo?.name || "EMPRESA"}</b></div>
+              ${companyInfo?.document ? `<div>CNPJ: ${companyInfo.document}${companyInfo.ie ? ` | IE: ${companyInfo.ie}` : ""}</div>` : ""}
+              ${companyInfo?.address ? `<div>${companyInfo.address}</div>` : ""}
+              ${companyInfo?.phone ? `<div>Tel: ${companyInfo.phone}</div>` : ""}
               <div>Emissão: ${nowBr}</div>
               <div style="margin-top:4px;">Conferente: ___________________________</div>
             </div>
@@ -448,6 +588,134 @@ export default function ReportsPage() {
   }
 
   // Impressão genérica da aba ativa
+  function formatDateBr(ymd?: string) {
+    if (!ymd) return "";
+    const parts = ymd.split("-");
+    if (parts.length !== 3) return ymd;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  function formatRangeBr(start?: string, end?: string, fallback = "Todo o período disponível") {
+    if (start && end) return `${formatDateBr(start)} a ${formatDateBr(end)}`;
+    if (start) return `A partir de ${formatDateBr(start)}`;
+    if (end) return `Até ${formatDateBr(end)}`;
+    return fallback;
+  }
+
+  function getActiveReportMeta() {
+    const todayBr = new Date().toLocaleDateString("pt-BR");
+    switch (activeTab) {
+      case "dre-comparativo":
+        return {
+          title: "1. DRE Comparativo Mês a Mês",
+          period: dreComparison
+            ? `${dreComparison.month1.label} • ${dreComparison.month2.label} • ${dreComparison.month3.label}`
+            : "Últimos 3 meses",
+        };
+      case "vendas-revenda":
+        return {
+          title: "2. Vendas para Clientes Revenda",
+          period:
+            selectedResellerFilter === "ALL"
+              ? "Todo o período • Todos os clientes revenda"
+              : `Todo o período • Cliente: ${selectedResellerFilter}`,
+        };
+      case "comodatos":
+        return {
+          title: "3. Controle de Comodatos e Patrimônio",
+          period: `Posição Atual em ${todayBr}`,
+        };
+      case "estoque-movimentacao":
+        return {
+          title: "4. Controle de Estoque e Curva ABC",
+          period: `Posição Atual em ${todayBr}`,
+        };
+      case "conferencia-balanco-diario":
+        return {
+          title: "5. Conferência Física & Balanço Diário",
+          period: `Posição Atual em ${todayBr}`,
+        };
+      case "avarias-perdas":
+        return {
+          title: "6. Avarias, Descarte e Trocas",
+          period: formatRangeBr(lossStartDate, lossEndDate),
+        };
+      case "producao-usuario":
+        return {
+          title: "7. Produção por Usuário / Lotes",
+          period: formatRangeBr(prodStartDate, prodEndDate),
+        };
+      case "controle-vencimentos":
+        return {
+          title: "8. Controle de Vencimentos e Risco",
+          period: `Posição Atual em ${todayBr}`,
+        };
+      case "alteracao-precos":
+        return {
+          title: "9. Histórico de Alteração de Preços",
+          period: formatRangeBr(priceStartDate, priceEndDate),
+        };
+      case "notas-apagadas":
+        return {
+          title: "10. Itens Retirados / Notas Apagadas",
+          period: formatRangeBr(deletedStartDate, deletedEndDate),
+        };
+      case "pagar-receber-curto-prazo":
+        return {
+          title: "Contas a Pagar / Receber (Curto Prazo)",
+          period: `Posição Atual em ${todayBr}`,
+        };
+      case "compras-fornecedor":
+        return {
+          title: "11. Compras por Fornecedor",
+          period: "Todo o histórico consolidado",
+        };
+      case "auditoria-logs":
+        return {
+          title: "12. Auditoria e Logs do Sistema",
+          period: `Posição até ${todayBr}`,
+        };
+      case "entradas-mensais":
+        return {
+          title: "13. Entradas de Notas Mensais",
+          period: formatRangeBr(monthlyStartDate, monthlyEndDate, "Todos os meses disponíveis"),
+        };
+      case "vendas-mensais":
+        return {
+          title: "14. Vendas Mensais Consolidadas",
+          period: formatRangeBr(monthlyStartDate, monthlyEndDate, "Todos os meses disponíveis"),
+        };
+      case "entradas-x-vendas": {
+        const compLabel =
+          monthlyStartDate || monthlyEndDate
+            ? formatRangeBr(monthlyStartDate, monthlyEndDate)
+            : monthlyReportsData?.entriesVsSales?.find((r: any) => r.monthKey === selectedCompMonth)?.label ||
+              "Mês de Referência";
+        return {
+          title: "15. Entradas x Vendas",
+          period: compLabel,
+        };
+      }
+      case "valor-estoque-vendas":
+        return {
+          title: "16. Valor do Estoque (Custo x Venda)",
+          period: `Posição Atual em ${todayBr}`,
+        };
+      case "resumo-periodo":
+        return {
+          title: "17. Compras x Vendas x Estoque",
+          period: formatRangeBr(periodStart, periodEnd),
+        };
+      default:
+        return {
+          title: "Relatório Gerencial",
+          period: `Emissão em ${todayBr}`,
+        };
+    }
+  }
+
+  const activeReportMeta = getActiveReportMeta();
+
   function handlePrintCurrentReport() {
     if (activeTab === "conferencia-balanco-diario") {
       handlePrintDailyCountWorksheet();
@@ -703,7 +971,10 @@ export default function ReportsPage() {
               <p style="margin:3px 0 0;color:#334155;">Seção: <b>${stockSectionFilter === "ALL" ? "Todas as Seções" : stockSectionFilter}</b> | Fornecedor: <b>${supLabel}</b> | Itens Listados: <b>${filteredStockReport.length}</b></p>
             </div>
             <div style="text-align:right;">
-              <div><b>CYBERTECH RP</b></div>
+              <div><b>${companyInfo?.tradeName || companyInfo?.name || "EMPRESA"}</b></div>
+              ${companyInfo?.document ? `<div>CNPJ: ${companyInfo.document}${companyInfo.ie ? ` | IE: ${companyInfo.ie}` : ""}</div>` : ""}
+              ${companyInfo?.address ? `<div>${companyInfo.address}</div>` : ""}
+              ${companyInfo?.phone ? `<div>Tel: ${companyInfo.phone}</div>` : ""}
               <div>Emissão: ${new Date().toLocaleString("pt-BR")}</div>
             </div>
           </div>
@@ -808,6 +1079,69 @@ export default function ReportsPage() {
         </div>
       )}
 
+      {/* ── CABEÇALHO OFICIAL DE RELATÓRIO DE SISTEMA (LOJA + PERÍODO + DATA) ── */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden print:rounded-none print:border-x-0 print:border-t-0 print:border-b-2 print:border-gray-700">
+        <div className="px-5 py-3.5 bg-slate-50/80 border-b border-gray-200 flex flex-wrap items-center justify-between gap-4 print:bg-white print:px-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            {companyInfo?.logoUrl && (
+              <img
+                src={companyInfo.logoUrl}
+                alt={companyInfo.tradeName || companyInfo.name}
+                className="w-12 h-12 rounded-xl object-contain border border-gray-200 bg-white p-0.5 shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700">
+                {companyInfo?.tradeName || "LOJA / UNIDADE ATIVA"} • RELATÓRIO GERENCIAL DO SISTEMA
+              </div>
+              <div className="text-sm font-black text-gray-900 truncate">
+                {companyInfo?.name || "Loja / Unidade Ativa"}
+                {companyInfo?.tradeName && companyInfo.tradeName !== companyInfo.name
+                  ? ` (${companyInfo.tradeName})`
+                  : ""}
+              </div>
+              <div className="text-[11px] text-gray-600 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                {companyInfo?.document && (
+                  <span>
+                    <strong>CNPJ:</strong> {companyInfo.document}
+                  </span>
+                )}
+                {companyInfo?.ie && (
+                  <span>
+                    <strong>IE:</strong> {companyInfo.ie}
+                  </span>
+                )}
+                {companyInfo?.phone && (
+                  <span>
+                    <strong>Tel:</strong> {companyInfo.phone}
+                  </span>
+                )}
+                {companyInfo?.email && (
+                  <span>
+                    <strong>E-mail:</strong> {companyInfo.email}
+                  </span>
+                )}
+                {companyInfo?.address && (
+                  <span>
+                    <strong>End.:</strong> {companyInfo.address}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="text-right text-[11px] text-gray-600 shrink-0 space-y-0.5">
+            <div className="text-xs font-black text-gray-900">{activeReportMeta.title}</div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-900 font-bold print:bg-transparent print:border-gray-400 print:text-black">
+              <Calendar size={12} />
+              <span>Período: {activeReportMeta.period}</span>
+            </div>
+            <div className="text-[10px] text-gray-500 font-mono">
+              Emissão: {new Date().toLocaleString("pt-BR")} • Cybertech RP
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* ── NAVEGAÇÃO COMPACTA DOS RELATÓRIOS ── */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 print:hidden">
         {[
@@ -895,6 +1229,41 @@ export default function ReportsPage() {
             icon: <ShieldCheck size={18} />,
             color: "slate",
           },
+          {
+            id: "entradas-mensais" as const,
+            title: "13. Entradas de Notas Mensais",
+            subtitle: `${monthlyReportsData?.entryRows?.length || 0} nota(s) • ${monthlyReportsData?.monthlyEntries?.length || 0} mês(es)`,
+            icon: <Truck size={18} />,
+            color: "indigo",
+          },
+          {
+            id: "vendas-mensais" as const,
+            title: "14. Vendas Mensais",
+            subtitle: `${monthlyReportsData?.monthlySales?.length || 0} mês(es) consolidado(s)`,
+            icon: <ShoppingBag size={18} />,
+            color: "emerald",
+          },
+          {
+            id: "entradas-x-vendas" as const,
+            title: "15. Entradas x Vendas (Mês Passado)",
+            subtitle: monthlyReportsData?.previousMonthLabel || "Comparativo mensal",
+            icon: <BarChart3 size={18} />,
+            color: "blue",
+          },
+          {
+            id: "valor-estoque-vendas" as const,
+            title: "16. Valor Estoque (Custo x Venda)",
+            subtitle: `Custo R$ ${fmt(monthlyReportsData?.salesStockValuation?.summary?.totalCostValue || 0)} • Venda R$ ${fmt(monthlyReportsData?.salesStockValuation?.summary?.totalSaleValue || 0)}`,
+            icon: <Package size={18} />,
+            color: "emerald",
+          },
+          {
+            id: "resumo-periodo" as const,
+            title: "17. Compras x Vendas x Estoque",
+            subtitle: "Período personalizado (PDF / CSV)",
+            icon: <Calendar size={18} />,
+            color: "indigo",
+          },
         ].map((card) => {
           const active = activeTab === card.id;
           return (
@@ -933,6 +1302,30 @@ export default function ReportsPage() {
       {/* ───────────────────────────────────────────────────────────────────────
           ABA 1: DRE COMPARANDO MÊS A MÊS
       ─────────────────────────────────────────────────────────────────────── */}
+      {activeTab === "dre-comparativo" && !dreComparison && (
+        <div className="bg-white border border-gray-200 rounded-2xl p-10 text-center shadow-xs">
+          {loading ? (
+            <div className="flex flex-col items-center gap-2 text-gray-500">
+              <Loader2 className="animate-spin text-blue-600" size={26} />
+              <p className="text-sm font-bold text-gray-700">Carregando DRE Mês a Mês...</p>
+              <p className="text-xs text-gray-400">Consolidando receitas, CMV e despesas operacionais.</p>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3 text-gray-600">
+              <AlertTriangle className="text-amber-500" size={28} />
+              <p className="text-sm font-bold text-gray-800">Não foi possível abrir o relatório da DRE</p>
+              <p className="text-xs text-gray-500">{reportsError || "Nenhum dado de DRE retornado para a empresa ativa."}</p>
+              <button
+                type="button"
+                onClick={loadAll}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Tentar Novamente
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {activeTab === "dre-comparativo" && dreComparison && (
         <div className="bg-white border border-gray-200 rounded-2xl shadow-xs overflow-hidden">
           <div className="px-6 py-4 bg-gradient-to-r from-[#0d3b8e] to-[#1554c0] text-white flex flex-wrap items-center justify-between gap-3">
@@ -1888,6 +2281,13 @@ export default function ReportsPage() {
                 className="px-4 py-2 bg-white text-rose-900 hover:bg-rose-50 rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer shadow-xs"
               >
                 <Printer size={15} /> 1. Imprimir Folha para Contagem Física
+              </button>
+              <button
+                type="button"
+                onClick={handleExportDailyCountExcel}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer shadow-xs"
+              >
+                <FileSpreadsheet size={15} /> Planilha Excel (.xls)
               </button>
               <button
                 type="button"
@@ -3082,6 +3482,834 @@ export default function ReportsPage() {
       {activeTab === "auditoria-logs" && (
         <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm">
           <AuditClient />
+        </div>
+      )}
+
+      {/* ─── 13. ENTRADAS DE NOTAS MENSAIS ─── */}
+      {activeTab === "entradas-mensais" && (
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="p-5 bg-indigo-50 border-b border-indigo-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-black text-indigo-950">13. Entradas de Notas Mensais (Estoque + Radar + Saipos)</h2>
+              <p className="text-xs text-indigo-700">
+                Consolidado mensal unificado com notas lançadas no estoque, Radar XML e notas antigas do sistema Saipos.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <input
+                type="date"
+                value={monthlyStartDate}
+                onChange={(e) => setMonthlyStartDate(e.target.value)}
+                title="Data Inicial"
+                className="bg-white border border-indigo-200 rounded-xl px-2.5 py-2 text-xs font-bold text-gray-800 outline-none"
+              />
+              <span className="text-xs font-bold text-indigo-800">até</span>
+              <input
+                type="date"
+                value={monthlyEndDate}
+                onChange={(e) => setMonthlyEndDate(e.target.value)}
+                title="Data Final"
+                className="bg-white border border-indigo-200 rounded-xl px-2.5 py-2 text-xs font-bold text-gray-800 outline-none"
+              />
+              <button
+                type="button"
+                disabled={loadingMonthlyReports}
+                onClick={() => void reloadMonthlyReports(monthlyStartDate, monthlyEndDate)}
+                className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {loadingMonthlyReports ? "..." : "Filtrar"}
+              </button>
+              {(monthlyStartDate || monthlyEndDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMonthlyStartDate("");
+                    setMonthlyEndDate("");
+                    void reloadMonthlyReports("", "");
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-gray-600 hover:text-gray-900 cursor-pointer"
+                >
+                  Limpar
+                </button>
+              )}
+              <select
+                value={selectedEntryOrigin}
+                onChange={(e) => setSelectedEntryOrigin(e.target.value)}
+                className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 outline-none"
+              >
+                <option value="ALL">Todas Origens (Estoque + Radar + Saipos)</option>
+                <option value="ESTOQUE">Lançadas no Estoque</option>
+                <option value="RADAR">Radar XML (SEFAZ)</option>
+                <option value="SAIPOS">Sistema Saipos (Legado)</option>
+              </select>
+              <select
+                value={selectedEntryMonth}
+                onChange={(e) => setSelectedEntryMonth(e.target.value)}
+                className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 outline-none"
+              >
+                <option value="ALL">Todos os Meses</option>
+                {(monthlyReportsData?.monthlyEntries || []).map((m: any) => (
+                  <option key={m.monthKey} value={m.monthKey}>
+                    {m.label} ({m.count} notas)
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = (monthlyReportsData?.entryRows || []).filter(
+                    (r: any) =>
+                      (selectedEntryMonth === "ALL" || r.monthKey === selectedEntryMonth) &&
+                      (selectedEntryOrigin === "ALL" || r.origin === selectedEntryOrigin)
+                  );
+                  const csv = [
+                    ["Mes", "Data", "Numero NF", "Origem", "Fornecedor", "CNPJ", "Qtd Itens", "Valor Total"],
+                    ...rows.map((r: any) => [
+                      r.monthLabel,
+                      new Date(r.entryDate).toLocaleDateString("pt-BR"),
+                      r.invoiceNum,
+                      r.originLabel || r.origin,
+                      r.supplierName,
+                      r.supplierDoc,
+                      r.itemsCount,
+                      r.totalAmount.toFixed(2).replace(".", ","),
+                    ]),
+                  ]
+                    .map((line) => line.map((c: any) => `"${String(c).replace(/"/g, '""')}"`).join(";"))
+                    .join("\n");
+                  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+                  const a = document.createElement("a");
+                  a.href = URL.createObjectURL(blob);
+                  a.download = `entradas_notas_mensais_${selectedEntryMonth}.csv`;
+                  a.click();
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={14} /> CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer size={14} /> Imprimir / PDF
+              </button>
+            </div>
+          </div>
+
+          <div className="p-5 space-y-5">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black uppercase text-gray-600">
+                  <tr>
+                    <th className="px-4 py-3">Mês</th>
+                    <th className="px-4 py-3 text-right">Qtd. Notas</th>
+                    <th className="px-4 py-3 text-right">Qtd. Total Itens</th>
+                    <th className="px-4 py-3 text-right">Valor Total Entradas</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {(monthlyReportsData?.monthlyEntries || []).map((m: any) => (
+                    <tr key={m.monthKey} className="hover:bg-indigo-50/40">
+                      <td className="px-4 py-2.5 font-bold text-gray-900">{m.label}</td>
+                      <td className="px-4 py-2.5 text-right font-mono">{m.count}</td>
+                      <td className="px-4 py-2.5 text-right font-mono">{m.totalItems}</td>
+                      <td className="px-4 py-2.5 text-right font-mono font-black text-indigo-700">
+                        R$ {fmt(m.totalAmount)}
+                      </td>
+                    </tr>
+                  ))}
+                  {(monthlyReportsData?.monthlyEntries || []).length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-8 text-center text-gray-400">
+                        Nenhuma nota de entrada registrada.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-black uppercase text-gray-600 mb-2">
+                Detalhamento das Notas ({selectedEntryMonth === "ALL" ? "Todas" : selectedEntryMonth})
+              </h3>
+              <div className="overflow-x-auto border border-gray-200 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black uppercase text-gray-600">
+                    <tr>
+                      <th className="px-3 py-2.5">Data</th>
+                      <th className="px-3 py-2.5">NF</th>
+                      <th className="px-3 py-2.5">Origem</th>
+                      <th className="px-3 py-2.5">Fornecedor</th>
+                      <th className="px-3 py-2.5 text-right">Itens</th>
+                      <th className="px-3 py-2.5 text-right">Valor Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(monthlyReportsData?.entryRows || [])
+                      .filter(
+                        (r: any) =>
+                          (selectedEntryMonth === "ALL" || r.monthKey === selectedEntryMonth) &&
+                          (selectedEntryOrigin === "ALL" || r.origin === selectedEntryOrigin)
+                      )
+                      .slice(0, 300)
+                      .map((r: any) => (
+                        <tr key={r.id} className="hover:bg-gray-50">
+                          <td className="px-3 py-2 font-mono text-gray-600">
+                            {new Date(r.entryDate).toLocaleDateString("pt-BR")}
+                          </td>
+                          <td className="px-3 py-2 font-mono font-bold text-gray-900">{r.invoiceNum}</td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                r.origin === "SAIPOS"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : r.origin === "RADAR"
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {r.originLabel || r.origin}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 font-medium text-gray-800">{r.supplierName}</td>
+                          <td className="px-3 py-2 text-right font-mono">{r.itemsCount}</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-indigo-700">
+                            R$ {fmt(r.totalAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── 14. VENDAS MENSAIS ─── */}
+      {activeTab === "vendas-mensais" && (
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="p-5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-black text-emerald-950">14. Vendas Mensais (Sistema Atual + Histórico Saipos)</h2>
+              <p className="text-xs text-emerald-700">
+                Consolidado mês a mês de faturamento, descontos, ticket médio, custo (CMV) e margem (inclui histórico Saipos Jun–Nov/2026).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <input
+                type="date"
+                value={monthlyStartDate}
+                onChange={(e) => setMonthlyStartDate(e.target.value)}
+                title="Data Inicial"
+                className="bg-white border border-emerald-200 rounded-xl px-2.5 py-2 text-xs font-bold text-gray-800 outline-none"
+              />
+              <span className="text-xs font-bold text-emerald-800">até</span>
+              <input
+                type="date"
+                value={monthlyEndDate}
+                onChange={(e) => setMonthlyEndDate(e.target.value)}
+                title="Data Final"
+                className="bg-white border border-emerald-200 rounded-xl px-2.5 py-2 text-xs font-bold text-gray-800 outline-none"
+              />
+              <button
+                type="button"
+                disabled={loadingMonthlyReports}
+                onClick={() => void reloadMonthlyReports(monthlyStartDate, monthlyEndDate)}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {loadingMonthlyReports ? "..." : "Filtrar"}
+              </button>
+              {(monthlyStartDate || monthlyEndDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMonthlyStartDate("");
+                    setMonthlyEndDate("");
+                    void reloadMonthlyReports("", "");
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-gray-600 hover:text-gray-900 cursor-pointer"
+                >
+                  Limpar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = monthlyReportsData?.monthlySales || [];
+                  const csv = [
+                    ["Mes", "Qtd Vendas", "Faturamento Bruto", "Descontos", "Faturamento Liquido", "Ticket Medio", "Custo CMV", "Lucro Bruto", "Margem %"],
+                    ...rows.map((m: any) => [
+                      m.label,
+                      m.count,
+                      m.grossTotal.toFixed(2).replace(".", ","),
+                      m.discountTotal.toFixed(2).replace(".", ","),
+                      m.netTotal.toFixed(2).replace(".", ","),
+                      m.avgTicket.toFixed(2).replace(".", ","),
+                      m.costTotal.toFixed(2).replace(".", ","),
+                      m.grossProfit.toFixed(2).replace(".", ","),
+                      `${m.marginPct}%`,
+                    ]),
+                  ]
+                    .map((line) => line.map((c: any) => `"${String(c).replace(/"/g, '""')}"`).join(";"))
+                    .join("\n");
+                  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+                  const a = document.createElement("a");
+                  a.href = URL.createObjectURL(blob);
+                  a.download = "vendas_mensais.csv";
+                  a.click();
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white border border-emerald-200 text-emerald-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={14} /> CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer size={14} /> Imprimir / PDF
+              </button>
+            </div>
+          </div>
+
+          <div className="p-5 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black uppercase text-gray-600">
+                <tr>
+                  <th className="px-4 py-3">Mês</th>
+                  <th className="px-4 py-3 text-right">Qtd. Vendas</th>
+                  <th className="px-4 py-3 text-right">Bruto</th>
+                  <th className="px-4 py-3 text-right">Descontos</th>
+                  <th className="px-4 py-3 text-right">Líquido</th>
+                  <th className="px-4 py-3 text-right">Ticket Médio</th>
+                  <th className="px-4 py-3 text-right">Custo (CMV)</th>
+                  <th className="px-4 py-3 text-right">Lucro Bruto</th>
+                  <th className="px-4 py-3 text-right">Margem %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {(monthlyReportsData?.monthlySales || []).map((m: any) => (
+                  <tr key={m.monthKey} className="hover:bg-emerald-50/40">
+                    <td className="px-4 py-2.5 font-bold text-gray-900">{m.label}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{m.count}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">R$ {fmt(m.grossTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono text-rose-600">R$ {fmt(m.discountTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono font-black text-emerald-700">R$ {fmt(m.netTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">R$ {fmt(m.avgTicket)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono text-gray-600">R$ {fmt(m.costTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono font-bold text-blue-700">R$ {fmt(m.grossProfit)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono font-bold">{m.marginPct}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ─── 15. ENTRADAS x VENDAS (MÊS PASSADO E MENSAL) ─── */}
+      {activeTab === "entradas-x-vendas" && (
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          {(() => {
+            const rows = monthlyReportsData?.entriesVsSales || [];
+            const activeComp =
+              rows.find((r: any) => r.monthKey === selectedCompMonth) ||
+              rows.find((r: any) => r.isPreviousMonth) ||
+              rows[0];
+            return (
+              <>
+                <div className="p-5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-black text-blue-950">
+                      15. Entradas x Vendas ({activeComp?.label || "Mês Passado"})
+                    </h2>
+                    <p className="text-xs text-blue-700">
+                      Comparativo direto entre compras/notas de entrada e faturamento de vendas.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 print:hidden">
+                    <input
+                      type="date"
+                      value={monthlyStartDate}
+                      onChange={(e) => setMonthlyStartDate(e.target.value)}
+                      title="Data Inicial"
+                      className="bg-white border border-blue-200 rounded-xl px-2.5 py-2 text-xs font-bold text-gray-800 outline-none"
+                    />
+                    <span className="text-xs font-bold text-blue-800">até</span>
+                    <input
+                      type="date"
+                      value={monthlyEndDate}
+                      onChange={(e) => setMonthlyEndDate(e.target.value)}
+                      title="Data Final"
+                      className="bg-white border border-blue-200 rounded-xl px-2.5 py-2 text-xs font-bold text-gray-800 outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={loadingMonthlyReports}
+                      onClick={() => void reloadMonthlyReports(monthlyStartDate, monthlyEndDate)}
+                      className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingMonthlyReports ? "..." : "Filtrar"}
+                    </button>
+                    {(monthlyStartDate || monthlyEndDate) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMonthlyStartDate("");
+                          setMonthlyEndDate("");
+                          void reloadMonthlyReports("", "");
+                        }}
+                        className="px-2.5 py-2 rounded-xl bg-white border border-blue-200 text-xs font-bold text-gray-600 hover:text-gray-900 cursor-pointer"
+                      >
+                        Limpar
+                      </button>
+                    )}
+                    <select
+                      value={selectedCompMonth}
+                      onChange={(e) => setSelectedCompMonth(e.target.value)}
+                      className="bg-white border border-blue-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 outline-none"
+                    >
+                      {rows.map((r: any) => (
+                        <option key={r.monthKey} value={r.monthKey}>
+                          {r.label} {r.isPreviousMonth ? "(Mês Passado)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer size={14} /> Imprimir / PDF
+                    </button>
+                  </div>
+                </div>
+
+                {activeComp && (
+                  <div className="p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 border-b border-gray-100">
+                    <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200">
+                      <div className="text-[10px] font-black uppercase text-indigo-700">Entradas ({activeComp.label})</div>
+                      <div className="text-lg font-black font-mono text-indigo-950 mt-1">
+                        R$ {fmt(activeComp.entriesAmount)}
+                      </div>
+                      <div className="text-[11px] text-indigo-600">{activeComp.entriesCount} nota(s) de entrada</div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+                      <div className="text-[10px] font-black uppercase text-emerald-700">Vendas ({activeComp.label})</div>
+                      <div className="text-lg font-black font-mono text-emerald-950 mt-1">
+                        R$ {fmt(activeComp.salesAmount)}
+                      </div>
+                      <div className="text-[11px] text-emerald-600">{activeComp.salesCount} venda(s) concluída(s)</div>
+                    </div>
+                    <div
+                      className={`p-4 rounded-xl border ${
+                        activeComp.balance >= 0
+                          ? "bg-blue-50 border-blue-200"
+                          : "bg-rose-50 border-rose-200"
+                      }`}
+                    >
+                      <div className="text-[10px] font-black uppercase text-gray-700">Saldo (Vendas - Entradas)</div>
+                      <div
+                        className={`text-lg font-black font-mono mt-1 ${
+                          activeComp.balance >= 0 ? "text-blue-700" : "text-rose-700"
+                        }`}
+                      >
+                        R$ {fmt(activeComp.balance)}
+                      </div>
+                      <div className="text-[11px] text-gray-600">
+                        {activeComp.balance >= 0 ? "Superávit comercial" : "Compras acima das vendas"}
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
+                      <div className="text-[10px] font-black uppercase text-amber-800">Peso Entradas / Vendas</div>
+                      <div className="text-lg font-black font-mono text-amber-950 mt-1">
+                        {activeComp.entryToSalePct}%
+                      </div>
+                      <div className="text-[11px] text-amber-700">Quanto entrou em notas sobre o vendido</div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-5 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black uppercase text-gray-600">
+                      <tr>
+                        <th className="px-4 py-3">Mês</th>
+                        <th className="px-4 py-3 text-right">Notas Entrada</th>
+                        <th className="px-4 py-3 text-right">Total Entradas</th>
+                        <th className="px-4 py-3 text-right">Qtd Vendas</th>
+                        <th className="px-4 py-3 text-right">Total Vendas</th>
+                        <th className="px-4 py-3 text-right">Saldo (Vendas - Entradas)</th>
+                        <th className="px-4 py-3 text-right">Entrada / Venda</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {rows.map((r: any) => (
+                        <tr
+                          key={r.monthKey}
+                          className={r.isPreviousMonth ? "bg-blue-50/70 font-semibold" : "hover:bg-gray-50"}
+                        >
+                          <td className="px-4 py-2.5 font-bold text-gray-900">
+                            {r.label}{" "}
+                            {r.isPreviousMonth && (
+                              <span className="ml-1.5 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[9px] font-black uppercase">
+                                Mês Passado
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono">{r.entriesCount}</td>
+                          <td className="px-4 py-2.5 text-right font-mono text-indigo-700 font-bold">
+                            R$ {fmt(r.entriesAmount)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono">{r.salesCount}</td>
+                          <td className="px-4 py-2.5 text-right font-mono text-emerald-700 font-bold">
+                            R$ {fmt(r.salesAmount)}
+                          </td>
+                          <td
+                            className={`px-4 py-2.5 text-right font-mono font-black ${
+                              r.balance >= 0 ? "text-blue-700" : "text-rose-600"
+                            }`}
+                          >
+                            R$ {fmt(r.balance)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono">{r.entryToSalePct}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* ─── 16. VALOR ATUAL DO ESTOQUE DE PRODUTOS DE VENDA (CUSTO x VENDA) ─── */}
+      {activeTab === "valor-estoque-vendas" && (
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          {(() => {
+            const val = monthlyReportsData?.salesStockValuation;
+            const summary = val?.summary || {
+              totalSkus: 0,
+              positiveSkus: 0,
+              totalCostValue: 0,
+              totalSaleValue: 0,
+              totalPotentialProfit: 0,
+              avgMarginPct: 0,
+            };
+            const q = valuationSearch.trim().toLowerCase();
+            const filteredRows = (val?.rows || []).filter((r: any) => {
+              if (valuationOnlyPositive && r.stock <= 0) return false;
+              if (!q) return true;
+              return (
+                r.name.toLowerCase().includes(q) ||
+                r.code.toLowerCase().includes(q) ||
+                r.category.toLowerCase().includes(q)
+              );
+            });
+
+            return (
+              <>
+                <div className="p-5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-black text-emerald-950">
+                      16. Valor Atual do Estoque de Produtos de Venda (Custo x Venda)
+                    </h2>
+                    <p className="text-xs text-emerald-700">
+                      Considera apenas mercadorias de venda/revenda (exclui insumos, embalagens, uso/consumo e comodatos).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 print:hidden">
+                    <input
+                      type="text"
+                      value={valuationSearch}
+                      onChange={(e) => setValuationSearch(e.target.value)}
+                      placeholder="Buscar produto ou categoria..."
+                      className="bg-white border border-emerald-200 rounded-xl px-3 py-2 text-xs text-gray-800 outline-none"
+                    />
+                    <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-emerald-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={valuationOnlyPositive}
+                        onChange={(e) => setValuationOnlyPositive(e.target.checked)}
+                      />
+                      <span>Só estoque &gt; 0</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const csv = [
+                          ["Codigo", "Produto", "Categoria", "Unid", "Qtd Estoque", "Custo Unit", "Preco Venda", "Total Custo", "Total Venda", "Lucro Potencial", "Margem %"],
+                          ...filteredRows.map((r: any) => [
+                            r.code,
+                            r.name,
+                            r.category,
+                            r.unit,
+                            r.stock,
+                            r.cost.toFixed(2).replace(".", ","),
+                            r.price.toFixed(2).replace(".", ","),
+                            r.totalCost.toFixed(2).replace(".", ","),
+                            r.totalSale.toFixed(2).replace(".", ","),
+                            r.potentialProfit.toFixed(2).replace(".", ","),
+                            `${r.marginPct}%`,
+                          ]),
+                        ]
+                          .map((line) => line.map((c: any) => `"${String(c).replace(/"/g, '""')}"`).join(";"))
+                          .join("\n");
+                        const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+                        const a = document.createElement("a");
+                        a.href = URL.createObjectURL(blob);
+                        a.download = "valor_estoque_produtos_venda.csv";
+                        a.click();
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-white border border-emerald-200 text-emerald-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={14} /> CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer size={14} /> Imprimir / PDF
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 border-b border-gray-100">
+                  <div className="p-4 rounded-xl bg-gray-50 border border-gray-200">
+                    <div className="text-[10px] font-black uppercase text-gray-600">Produtos de Venda (c/ Estoque)</div>
+                    <div className="text-lg font-black font-mono text-gray-900 mt-1">
+                      {summary.positiveSkus} <span className="text-xs font-normal text-gray-500">/ {summary.totalSkus}</span>
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200">
+                    <div className="text-[10px] font-black uppercase text-indigo-700">Valor Total em Custo</div>
+                    <div className="text-lg font-black font-mono text-indigo-950 mt-1">
+                      R$ {fmt(summary.totalCostValue)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-[10px] font-black uppercase text-emerald-700">Valor Total em Venda</div>
+                    <div className="text-lg font-black font-mono text-emerald-950 mt-1">
+                      R$ {fmt(summary.totalSaleValue)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
+                    <div className="text-[10px] font-black uppercase text-blue-700">Lucro Potencial / Margem</div>
+                    <div className="text-lg font-black font-mono text-blue-950 mt-1">
+                      R$ {fmt(summary.totalPotentialProfit)} ({summary.avgMarginPct}%)
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-5 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black uppercase text-gray-600">
+                      <tr>
+                        <th className="px-3 py-2.5">Produto</th>
+                        <th className="px-3 py-2.5">Categoria</th>
+                        <th className="px-3 py-2.5 text-right">Estoque</th>
+                        <th className="px-3 py-2.5 text-right">Custo Unit.</th>
+                        <th className="px-3 py-2.5 text-right">Venda Unit.</th>
+                        <th className="px-3 py-2.5 text-right">Total Custo</th>
+                        <th className="px-3 py-2.5 text-right">Total Venda</th>
+                        <th className="px-3 py-2.5 text-right">Margem</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {filteredRows.map((r: any) => (
+                        <tr key={r.id} className="hover:bg-emerald-50/30">
+                          <td className="px-3 py-2 font-bold text-gray-900">
+                            <div>{r.name}</div>
+                            <div className="text-[10px] font-mono text-gray-400">{r.code}</div>
+                          </td>
+                          <td className="px-3 py-2 text-gray-600">{r.category}</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold">
+                            {r.stock} {r.unit}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-gray-600">R$ {fmt(r.cost)}</td>
+                          <td className="px-3 py-2 text-right font-mono text-gray-800">R$ {fmt(r.price)}</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-indigo-700">
+                            R$ {fmt(r.totalCost)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-emerald-700">
+                            R$ {fmt(r.totalSale)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">{r.marginPct}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* ─── 17. RESUMO POR PERÍODO: COMPRAS x VENDAS x ESTOQUE ATUAL ─── */}
+      {activeTab === "resumo-periodo" && (
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="p-5 bg-indigo-50 border-b border-indigo-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-black text-indigo-950">
+                17. Quanto Comprei x Quanto Vendi x Estoque Atual (Por Período)
+              </h2>
+              <p className="text-xs text-indigo-700">
+                Selecione a data inicial e final para gerar o resumo completo com notas de entrada, vendas e valor atual do estoque.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <input
+                type="date"
+                value={periodStart}
+                onChange={(e) => setPeriodStart(e.target.value)}
+                className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 outline-none"
+              />
+              <span className="text-xs font-bold text-indigo-800">até</span>
+              <input
+                type="date"
+                value={periodEnd}
+                onChange={(e) => setPeriodEnd(e.target.value)}
+                className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 outline-none"
+              />
+              <button
+                type="button"
+                disabled={loadingPeriodReport}
+                onClick={() => void loadPeriodSummary(periodStart, periodEnd)}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {loadingPeriodReport ? "Gerando..." : "Gerar Relatório"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const notes = periodReport?.purchaseNotes || [];
+                  const csv = [
+                    ["RESUMO DO PERIODO", `${periodStart} a ${periodEnd}`],
+                    ["Total Comprado (Notas)", (periodReport?.purchasesTotal || 0).toFixed(2).replace(".", ",")],
+                    ["Total Vendido", (periodReport?.salesTotal || 0).toFixed(2).replace(".", ",")],
+                    ["Estoque Atual (Custo)", (periodReport?.stockCostValue || 0).toFixed(2).replace(".", ",")],
+                    ["Estoque Atual (Venda)", (periodReport?.stockSaleValue || 0).toFixed(2).replace(".", ",")],
+                    [],
+                    ["Data", "NF", "Origem", "Fornecedor", "Valor"],
+                    ...notes.map((n: any) => [
+                      new Date(n.date).toLocaleDateString("pt-BR"),
+                      n.invoiceNum,
+                      n.origin,
+                      n.supplierName,
+                      n.amount.toFixed(2).replace(".", ","),
+                    ]),
+                  ]
+                    .map((line) => line.map((c: any) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(";"))
+                    .join("\n");
+                  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+                  const a = document.createElement("a");
+                  a.href = URL.createObjectURL(blob);
+                  a.download = `resumo_${periodStart}_${periodEnd}.csv`;
+                  a.click();
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={14} /> CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer size={14} /> Imprimir / PDF
+              </button>
+            </div>
+          </div>
+
+          {periodReport?.hasPartialSaiposRange && (
+            <div className="mx-5 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 font-medium">
+              Atenção: o intervalo escolhido corta um mês parcial do período Saipos. Como o PDF do Saipos traz apenas totais mensais fechados, selecione o mês completo (ex: dia 01 ao último dia do mês) para somar as vendas do Saipos daquele mês, ou importe o Excel/CSV diário do Saipos.
+            </div>
+          )}
+
+          {periodReport?.saiposIncludedMonths?.length > 0 && (
+            <div className="mx-5 mt-4 p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 font-medium">
+              Inclui totais mensais fechados do Saipos para: <strong>{periodReport.saiposIncludedMonths.join(", ")}</strong>.
+            </div>
+          )}
+
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 border-b border-gray-100">
+            <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200">
+              <div className="text-[10px] font-black uppercase text-indigo-700">Quanto Comprei no Período</div>
+              <div className="text-xl font-black font-mono text-indigo-950 mt-1">
+                R$ {fmt(periodReport?.purchasesTotal || 0)}
+              </div>
+              <div className="text-[11px] text-indigo-700">{periodReport?.purchasesCount || 0} nota(s) de entrada</div>
+            </div>
+            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+              <div className="text-[10px] font-black uppercase text-emerald-700">Quanto Vendi no Período</div>
+              <div className="text-xl font-black font-mono text-emerald-950 mt-1">
+                R$ {fmt(periodReport?.salesTotal || 0)}
+              </div>
+              <div className="text-[11px] text-emerald-700">{periodReport?.salesCount || 0} venda(s) concluída(s)</div>
+            </div>
+            <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
+              <div className="text-[10px] font-black uppercase text-blue-700">Estoque Atual (Em Custo)</div>
+              <div className="text-xl font-black font-mono text-blue-950 mt-1">
+                R$ {fmt(periodReport?.stockCostValue || 0)}
+              </div>
+              <div className="text-[11px] text-blue-700">{periodReport?.stockPositiveSkus || 0} produtos de venda c/ saldo</div>
+            </div>
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
+              <div className="text-[10px] font-black uppercase text-amber-800">Estoque Atual (Em Venda)</div>
+              <div className="text-xl font-black font-mono text-amber-950 mt-1">
+                R$ {fmt(periodReport?.stockSaleValue || 0)}
+              </div>
+              <div className="text-[11px] text-amber-800">
+                Lucro potencial: R$ {fmt(periodReport?.stockPotentialProfit || 0)}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-5 overflow-x-auto">
+            <h3 className="text-xs font-black uppercase text-gray-600 mb-2">
+              Notas de Compra no Período ({periodReport?.purchaseNotes?.length || 0})
+            </h3>
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black uppercase text-gray-600">
+                <tr>
+                  <th className="px-3 py-2.5">Data</th>
+                  <th className="px-3 py-2.5">NF</th>
+                  <th className="px-3 py-2.5">Origem</th>
+                  <th className="px-3 py-2.5">Fornecedor</th>
+                  <th className="px-3 py-2.5 text-right">Valor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {(periodReport?.purchaseNotes || []).map((n: any) => (
+                  <tr key={n.id} className="hover:bg-gray-50">
+                    <td className="px-3 py-2 font-mono text-gray-600">
+                      {new Date(n.date).toLocaleDateString("pt-BR")}
+                    </td>
+                    <td className="px-3 py-2 font-mono font-bold text-gray-900">{n.invoiceNum}</td>
+                    <td className="px-3 py-2 text-gray-700 font-semibold">{n.origin}</td>
+                    <td className="px-3 py-2 text-gray-800">{n.supplierName}</td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-indigo-700">
+                      R$ {fmt(n.amount)}
+                    </td>
+                  </tr>
+                ))}
+                {(periodReport?.purchaseNotes || []).length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-6 text-center text-gray-400">
+                      Nenhuma nota de compra encontrada neste período.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

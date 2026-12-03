@@ -288,6 +288,7 @@ export async function createTenantUser(data: {
   storeIds?: string[];
   defaultStoreId?: string;
   allowMobilePdv?: boolean;
+  customPermissions?: { permissionId: string; granted: boolean; storeId?: string }[];
 }) {
   try {
     const session = await getSession();
@@ -353,6 +354,19 @@ export async function createTenantUser(data: {
             storeId,
             isDefault: storeId === defaultStoreId,
           })),
+        });
+      }
+
+      // Grava permissões customizadas iniciais (se fornecidas, ex: ao copiar de outro usuário)
+      if (data.customPermissions && data.customPermissions.length > 0) {
+        await tx.userPermission.createMany({
+          data: data.customPermissions.map((cp) => ({
+            userId: created.id,
+            permissionId: cp.permissionId,
+            storeId: cp.storeId || null,
+            granted: cp.granted,
+          })),
+          skipDuplicates: true,
         });
       }
 
@@ -543,9 +557,94 @@ export async function updateTenantUser(
     revalidatePath("/settings/users");
     revalidatePath("/users");
     revalidatePath("/settings");
+    revalidatePath("/", "layout");
     return { success: true };
   } catch (err: any) {
     return { error: err.message || "Erro ao atualizar usuário." };
+  }
+}
+
+/**
+ * Retorna a matriz efetiva de permissões de um usuário da mesma empresa
+ * para permitir copiar suas permissões para outro colaborador.
+ */
+export async function getUserPermissionSnapshot(sourceUserId: string) {
+  try {
+    const session = await getSession();
+    if (!session?.companyId) {
+      return { error: "Sessão inválida." };
+    }
+
+    const sourceUser = await prisma.user.findFirst({
+      where: { id: sourceUserId, companyId: session.companyId },
+      include: {
+        userStores: true,
+        roleRelation: {
+          include: {
+            permissions: { select: { permissionId: true } },
+          },
+        },
+        userPermissions: {
+          include: { permission: { select: { id: true, code: true } } },
+        },
+      },
+    });
+
+    if (!sourceUser) {
+      return { error: "Usuário de origem não encontrado." };
+    }
+
+    const allPerms = await prisma.permission.findMany({ select: { id: true, code: true } });
+
+    const effectiveSet = new Set<string>();
+    if (sourceUser.role === "ADMIN") {
+      for (const p of allPerms) effectiveSet.add(p.id);
+    } else {
+      if (sourceUser.roleRelation) {
+        for (const rp of sourceUser.roleRelation.permissions) {
+          effectiveSet.add(rp.permissionId);
+        }
+      } else {
+        const fallbackRole = await prisma.role.findFirst({
+          where: {
+            key: sourceUser.role,
+            OR: [{ companyId: session.companyId }, { companyId: null }],
+          },
+          include: { permissions: { select: { permissionId: true } } },
+        });
+        if (fallbackRole) {
+          for (const rp of fallbackRole.permissions) {
+            effectiveSet.add(rp.permissionId);
+          }
+        }
+      }
+
+      for (const up of sourceUser.userPermissions) {
+        if (!up.storeId) {
+          if (up.granted) effectiveSet.add(up.permissionId);
+          else effectiveSet.delete(up.permissionId);
+        }
+      }
+    }
+
+    const mobilePerm = allPerms.find((p) => p.code === "pdv.mobile");
+
+    return {
+      success: true,
+      snapshot: {
+        sourceName: sourceUser.name,
+        role: sourceUser.role,
+        effectivePermissionIds: Array.from(effectiveSet),
+        allowMobilePdv: mobilePerm ? effectiveSet.has(mobilePerm.id) : false,
+        storeIds: sourceUser.userStores.map((us) => us.storeId),
+        defaultStoreId:
+          sourceUser.userStores.find((us) => us.isDefault)?.storeId ||
+          sourceUser.userStores[0]?.storeId ||
+          "",
+      },
+    };
+  } catch (err: any) {
+    return { error: err.message || "Erro ao copiar permissões." };
   }
 }
 

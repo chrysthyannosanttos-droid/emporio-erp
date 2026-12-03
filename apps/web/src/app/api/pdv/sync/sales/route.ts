@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@emporio/database";
+import { adjustProductStockWithParent } from "@/lib/stockDeduction";
 
 export async function POST(req: Request) {
   try {
@@ -71,20 +72,18 @@ export async function POST(req: Request) {
           },
         });
 
-        // Atualiza estoque dos produtos vendidos
-        for (const it of sale.items || []) {
-          try {
-            await prisma.product.update({
-              where: { id: it.productId },
-              data: {
-                stock: {
-                  decrement: it.quantity,
-                },
-              },
-            });
-          } catch (stockErr) {
-            console.warn(`[PDV Sync Sales] Não foi possível decrementar estoque do produto ${it.productId}:`, stockErr);
-          }
+        // Atualiza estoque dos produtos vendidos (suporta produtos avulsos/doses fracionados)
+        try {
+          await adjustProductStockWithParent(
+            prisma,
+            (sale.items || []).map((it: any) => ({
+              productId: it.productId,
+              quantity: Number(it.quantity || 0),
+            })),
+            "DECREMENT"
+          );
+        } catch (stockErr) {
+          console.warn(`[PDV Sync Sales] Não foi possível decrementar estoque da venda ${sale.localId}:`, stockErr);
         }
 
         syncedIds.push(sale.localId);

@@ -6,12 +6,12 @@ import {
   Users, UserPlus, Search, Shield, Key, Store, Check, X,
   ShieldCheck, AlertTriangle, ChevronRight, Lock, Unlock,
   Sliders, History, Eye, EyeOff, Building2, UserCog, Loader2,
-  Trash2, Edit, Clock, Terminal, Smartphone
+  Trash2, Edit, Clock, Terminal, Smartphone, Copy
 } from "lucide-react";
 import {
   listTenantUsers, getUserDetails, createTenantUser,
   updateTenantUser, toggleTenantUserActive, deleteTenantUser,
-  getCurrentUserSession
+  getCurrentUserSession, getUserPermissionSnapshot
 } from "@/actions/users";
 import { listStores } from "@/actions/stores";
 import { listRolesWithPermissions } from "@/actions/roles";
@@ -65,6 +65,10 @@ export default function UsersSettingsPage() {
   const [formDefaultStore, setFormDefaultStore] = useState<string>("");
   const [formAllowMobilePdv, setFormAllowMobilePdv] = useState(false);
   const [formCustomPerms, setFormCustomPerms] = useState<Record<string, boolean | undefined>>({}); // permissionId -> granted (true/false)
+  const [copySourceUserId, setCopySourceUserId] = useState("");
+  const [copyIncludeStores, setCopyIncludeStores] = useState(false);
+  const [copyingPerms, setCopyingPerms] = useState(false);
+  const [permSearch, setPermSearch] = useState("");
   const [userHistory, setUserHistory] = useState<{ auditLogs: any[]; requestedApprovals: any[]; authorizedApprovals: any[] }>({
     auditLogs: [],
     requestedApprovals: [],
@@ -148,6 +152,8 @@ export default function UsersSettingsPage() {
     setFormDefaultStore(stores.length > 0 ? stores[0].id : "");
     setFormAllowMobilePdv(false);
     setFormCustomPerms({});
+    setCopySourceUserId("");
+    setPermSearch("");
     setUserHistory({ auditLogs: [], requestedApprovals: [], authorizedApprovals: [] });
     setActiveTab("INFO");
     setActionError(null);
@@ -161,6 +167,8 @@ export default function UsersSettingsPage() {
       return;
     }
     setEditingUserId(userId);
+    setCopySourceUserId("");
+    setPermSearch("");
     setActiveTab("INFO");
     setActionError(null);
     setActionSuccess(null);
@@ -281,6 +289,17 @@ export default function UsersSettingsPage() {
           return;
         }
 
+        const customPermsArray = Object.entries(formCustomPerms)
+          .filter(([permissionId, granted]) => {
+            if (granted === undefined) return false;
+            if (mobilePermObj && permissionId === mobilePermObj.id) return false;
+            return true;
+          })
+          .map(([permissionId, granted]) => ({
+            permissionId,
+            granted: Boolean(granted),
+          }));
+
         const res = await createTenantUser({
           name: formName,
           email: formEmail,
@@ -290,6 +309,7 @@ export default function UsersSettingsPage() {
           storeIds: formStores,
           defaultStoreId: formDefaultStore,
           allowMobilePdv: formRole === "ADMIN" ? true : formAllowMobilePdv,
+          customPermissions: customPermsArray.length > 0 ? customPermsArray : undefined,
         });
 
         if (res.success) {
@@ -963,8 +983,8 @@ export default function UsersSettingsPage() {
 
               {/* ABA 3: PERMISSÕES GRANULARES */}
               {activeTab === "PERMISSIONS" && (
-                <div className="space-y-5">
-                  <div className="p-3 bg-indigo-500/10 border border-indigo-200 rounded-2xl text-xs text-indigo-700 flex items-center justify-between">
+                <div className="space-y-4">
+                  <div className="p-3 bg-indigo-500/10 border border-indigo-200 rounded-2xl text-xs text-indigo-700 flex flex-wrap items-center justify-between gap-2">
                     <span>
                       Perfil base: <strong className="text-gray-900">{ROLES_INFO[formRole]?.label || formRole}</strong>
                     </span>
@@ -973,8 +993,110 @@ export default function UsersSettingsPage() {
                     </span>
                   </div>
 
+                  {/* Copiar Permissões de Outro Usuário */}
+                  {formRole !== "ADMIN" && (
+                    <div className="p-3.5 rounded-2xl bg-[#f3f7fe] border border-[#c4d5ee] space-y-2.5">
+                      <div className="flex items-center gap-2 text-xs font-bold text-gray-800">
+                        <Copy size={14} className="text-indigo-600" />
+                        <span>Copiar Permissões de Outro Usuário</span>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                        <select
+                          value={copySourceUserId}
+                          onChange={(e) => setCopySourceUserId(e.target.value)}
+                          className="flex-1 bg-white border border-[#c4d5ee] rounded-xl px-3 py-2 text-xs text-gray-900 outline-none focus:border-indigo-500"
+                        >
+                          <option value="">Selecione um colaborador para copiar...</option>
+                          {users
+                            .filter((u) => u.id !== editingUserId)
+                            .map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name} ({ROLES_INFO[u.role]?.label || u.role})
+                              </option>
+                            ))}
+                        </select>
+                        <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer px-1">
+                          <input
+                            type="checkbox"
+                            checked={copyIncludeStores}
+                            onChange={(e) => setCopyIncludeStores(e.target.checked)}
+                            className="rounded border-[#c4d5ee] text-indigo-600"
+                          />
+                          <span>Copiar lojas</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!copySourceUserId || copyingPerms}
+                          onClick={async () => {
+                            if (!copySourceUserId) return;
+                            setCopyingPerms(true);
+                            setActionError(null);
+                            try {
+                              const res = await getUserPermissionSnapshot(copySourceUserId);
+                              if (res.error || !res.snapshot) {
+                                setActionError(res.error || "Não foi possível copiar as permissões.");
+                                return;
+                              }
+                              const snap = res.snapshot;
+                              const sourceEffective = new Set(snap.effectivePermissionIds);
+                              const targetInherited = new Set(selectedRolePerms);
+                              const nextCustom: Record<string, boolean | undefined> = {};
+
+                              for (const p of permissions) {
+                                const hasInSource = sourceEffective.has(p.id);
+                                const hasInTargetRole = targetInherited.has(p.id);
+                                if (hasInSource && !hasInTargetRole) {
+                                  nextCustom[p.id] = true;
+                                } else if (!hasInSource && hasInTargetRole) {
+                                  nextCustom[p.id] = false;
+                                }
+                              }
+
+                              setFormCustomPerms(nextCustom);
+                              setFormAllowMobilePdv(Boolean(snap.allowMobilePdv));
+                              if (copyIncludeStores && snap.storeIds) {
+                                setFormStores(snap.storeIds);
+                                setFormDefaultStore(snap.defaultStoreId || snap.storeIds[0] || "");
+                              }
+                              setActionSuccess(
+                                `Permissões copiadas de "${snap.sourceName}". Clique em Salvar para confirmar!`
+                              );
+                            } finally {
+                              setCopyingPerms(false);
+                            }
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Copy size={13} />
+                          <span>{copyingPerms ? "Copiando..." : "Aplicar Cópia"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Busca rápida na lista de módulos/permissões */}
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={permSearch}
+                      onChange={(e) => setPermSearch(e.target.value)}
+                      placeholder="Buscar módulo ou permissão (ex: conciliação, estoque, fiscal, caixa)..."
+                      className="w-full bg-[#f3f7fe] border border-[#c4d5ee] focus:border-indigo-500 text-gray-900 pl-9 pr-3 py-2 rounded-xl outline-none text-xs"
+                    />
+                  </div>
+
                   {permissionModules.map(mod => {
-                    const modPerms = permissions.filter(p => p.module === mod);
+                    const qPerm = permSearch.trim().toLowerCase();
+                    const modPerms = permissions.filter(
+                      (p) =>
+                        p.module === mod &&
+                        (!qPerm ||
+                          (p.name || "").toLowerCase().includes(qPerm) ||
+                          (p.code || "").toLowerCase().includes(qPerm) ||
+                          (p.module || "").toLowerCase().includes(qPerm))
+                    );
+                    if (modPerms.length === 0) return null;
 
                     return (
                       <div key={mod} className="bg-[#f3f7fe] rounded-2xl border border-[#c4d5ee] p-3.5">

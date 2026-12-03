@@ -11,6 +11,7 @@ import { getProducts } from "@/actions/product";
 import { getSuppliers } from "@/actions/supplier";
 import { getOpenPurchaseOrders } from "@/actions/invoices";
 import { sendQuotationEmailAction } from "@/actions/emailConfig";
+import { listStores } from "@/actions/stores";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 function fmt(v: number) { return v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -205,9 +206,8 @@ function addDays(days: number) {
 }
 
 // ─── Constants ──────────────────────────────────────────────────────────────
-const STORES = [
-  { id: "store-1", name: "Loja 1 - Matriz Centro" },
-  { id: "store-2", name: "Loja 2 - Filial Zona Sul" }
+const DEFAULT_FALLBACK_STORES = [
+  { id: "matriz", name: "Loja Principal (Matriz)" }
 ];
 
 const SUPPLIERS: any[] = [];
@@ -288,7 +288,8 @@ export default function PurchasesPage() {
   const [paymentCondition, setPaymentCondition] = useState("À Vista");
   const [paymentDueDate, setPaymentDueDate] = useState("");
   const [installments, setInstallments] = useState("1");
-  const [selectedStores, setSelectedStores] = useState<string[]>(["store-1"]);
+  const [stores, setStores] = useState<Array<{ id: string; name: string }>>(DEFAULT_FALLBACK_STORES);
+  const [selectedStores, setSelectedStores] = useState<string[]>(["matriz"]);
   const [orderItems, setOrderItems] = useState<{ id: string; name: string; qty: number; unitCost: number; total: number }[]>([]);
   const [productSearch, setProductSearch] = useState("");
   const [selectedProduct, setSelectedProduct] = useState<any | null>(null);
@@ -304,6 +305,19 @@ export default function PurchasesPage() {
   const [quoteSentStatus, setQuoteSentStatus] = useState<string | null>(null);
 
   useEffect(() => {
+    listStores().then(res => {
+      if (res.stores && res.stores.length > 0) {
+        const mapped = res.stores.map((s: any) => ({
+          id: String(s.id),
+          name: String(s.tradeName || s.name),
+        }));
+        setStores(mapped);
+        setSelectedStores([mapped[0].id]);
+      } else {
+        setStores(DEFAULT_FALLBACK_STORES);
+        setSelectedStores([DEFAULT_FALLBACK_STORES[0].id]);
+      }
+    }).catch(() => {});
     getProducts().then(res => { if (res.products) setProducts(res.products); });
     getSuppliers().then(res => {
       if (res.suppliers && res.suppliers.length > 0) {
@@ -528,8 +542,9 @@ export default function PurchasesPage() {
       alert("Adicione itens e selecione ao menos uma loja.");
       return;
     }
-    const newOrders: Order[] = selectedStores.map((storeId, idx) => {
-      const storeObj = STORES.find(s => s.id === storeId);
+    const activeStoreIds = selectedStores.length > 0 ? selectedStores : [stores[0]?.id || "matriz"];
+    const newOrders: Order[] = activeStoreIds.map((storeId, idx) => {
+      const storeObj = stores.find(s => s.id === storeId) || stores[0];
       return {
         id: `PC-${Date.now().toString().slice(-4)}-${idx + 1}`,
         storeName: storeObj?.name ?? "Matriz",
@@ -545,7 +560,7 @@ export default function PurchasesPage() {
     setOrders(prev => [...newOrders, ...prev]);
     setIsModalOpen(false);
     setOrderItems([]);
-    setSelectedStores(["store-1"]);
+    setSelectedStores([stores[0]?.id || "matriz"]);
     setPaymentDueDate("");
   };
 
@@ -736,10 +751,12 @@ export default function PurchasesPage() {
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Itens no Pedido</span>
                 <span className="text-sm font-black text-blue-600 font-mono">{orderItems.length} produto(s)</span>
               </div>
-              <div className="bg-white border border-gray-200 shadow-xs px-4 py-2 rounded-xl text-right">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Lojas Selecionadas</span>
-                <span className="text-sm font-black text-emerald-600 font-mono">{selectedStores.length} loja(s)</span>
-              </div>
+              {stores.length > 1 && (
+                <div className="bg-white border border-gray-200 shadow-xs px-4 py-2 rounded-xl text-right">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Lojas Selecionadas</span>
+                  <span className="text-sm font-black text-emerald-600 font-mono">{selectedStores.length} loja(s)</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -747,44 +764,46 @@ export default function PurchasesPage() {
             {/* Coluna Esquerda: Formulário de Configuração do Pedido (4 colunas) */}
             <div className="col-span-12 lg:col-span-4 space-y-4 overflow-y-auto pr-2 custom-scrollbar">
               
-              {/* 1. Lojas de Destino */}
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-extrabold text-indigo-600 uppercase tracking-wider flex items-center gap-2">
-                    <Building size={14} /> 1. Loja de Destino
-                  </h4>
-                  <span className="text-[10px] text-slate-500">Replicar em múltiplas lojas</span>
+              {/* 1. Lojas de Destino (exibida apenas se a empresa tiver mais de 1 loja) */}
+              {stores.length > 1 && (
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-extrabold text-indigo-600 uppercase tracking-wider flex items-center gap-2">
+                      <Building size={14} /> 1. Loja de Destino
+                    </h4>
+                    <span className="text-[10px] text-slate-500">Replicar em múltiplas lojas</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {stores.map((store) => {
+                      const isChecked = selectedStores.includes(store.id);
+                      return (
+                        <label
+                          key={store.id}
+                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                            isChecked
+                              ? "bg-indigo-600/20 text-indigo-700 border-indigo-500/40 shadow-sm"
+                              : "bg-[#e8f0fc] text-slate-500 border-[#c4d5ee] hover:border-[#c4d5ee]"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() =>
+                              setSelectedStores((prev) =>
+                                prev.includes(store.id)
+                                  ? prev.filter((id) => id !== store.id)
+                                  : [...prev, store.id]
+                              )
+                            }
+                            className="rounded text-indigo-600 focus:ring-indigo-500 bg-[#e8f0fc] border-[#c4d5ee]"
+                          />
+                          {store.name}
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  {STORES.map((store) => {
-                    const isChecked = selectedStores.includes(store.id);
-                    return (
-                      <label
-                        key={store.id}
-                        className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
-                          isChecked
-                            ? "bg-indigo-600/20 text-indigo-700 border-indigo-500/40 shadow-sm"
-                            : "bg-[#e8f0fc] text-slate-500 border-[#c4d5ee] hover:border-[#c4d5ee]"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() =>
-                            setSelectedStores((prev) =>
-                              prev.includes(store.id)
-                                ? prev.filter((id) => id !== store.id)
-                                : [...prev, store.id]
-                            )
-                          }
-                          className="rounded text-indigo-600 focus:ring-indigo-500 bg-[#e8f0fc] border-[#c4d5ee]"
-                        />
-                        {store.name}
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
+              )}
 
               {/* 2. Informações Gerais do Fornecedor */}
               <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-4 shadow-xs">

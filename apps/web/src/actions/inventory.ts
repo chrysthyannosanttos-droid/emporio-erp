@@ -692,3 +692,60 @@ export async function createProductFromInventoryAction(data: CreateInventoryProd
     };
   }
 }
+
+/**
+ * Retorna todos os itens ativos da empresa (ordenados por Categoria e Nome)
+ * e os dados da empresa para geração da planilha Excel de contagem manual.
+ */
+export async function getAllInventoryItemsForExportAction() {
+  try {
+    const { companyId } = await resolveTenantContext();
+    const [company, products] = await Promise.all([
+      prisma.company.findUnique({
+        where: { id: companyId },
+        include: { fiscalConfig: true },
+      }),
+      prisma.product.findMany({
+        where: { companyId, active: true },
+        include: { category: true },
+        orderBy: [{ category: { name: "asc" } }, { name: "asc" }],
+      }),
+    ]);
+
+    const address =
+      company?.address ||
+      [
+        company?.fiscalConfig?.street,
+        company?.fiscalConfig?.number,
+        company?.fiscalConfig?.district,
+        company?.fiscalConfig?.city && company?.fiscalConfig?.state
+          ? `${company.fiscalConfig.city}/${company.fiscalConfig.state}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ") ||
+      null;
+
+    return {
+      success: true as const,
+      company: company
+        ? {
+            name: company.name,
+            tradeName: company.fiscalConfig?.tradeName || company.name,
+            document: company.document,
+            ie: company.fiscalConfig?.ie || null,
+            phone: company.phone || null,
+            address,
+          }
+        : null,
+      products: products.map(formatProduct),
+    };
+  } catch (err: any) {
+    return {
+      success: false as const,
+      error: err?.message || "Erro ao carregar itens para exportação.",
+      company: null,
+      products: [] as InventoryProduct[],
+    };
+  }
+}
