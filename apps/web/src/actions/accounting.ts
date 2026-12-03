@@ -7,20 +7,35 @@ export async function generateSpedAndXmlData(competencia: string) {
   try {
     const company = await resolveActiveCompany();
     const companyFilter = company?.id ? { companyId: company.id } : {};
-    const invoices = await prisma.invoice.findMany({
-      where: companyFilter,
-      orderBy: { createdAt: "desc" },
-      take: 200,
-    });
-    const products = await prisma.product.findMany({
-      where: companyFilter,
-      take: 300,
-    });
-    const sales = await prisma.sale.findMany({
-      where: companyFilter,
-      orderBy: { createdAt: "desc" },
-      take: 200,
-    });
+    const [invoices, products, sales, fiscal] = await Promise.all([
+      prisma.invoice.findMany({
+        where: companyFilter,
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
+      prisma.product.findMany({
+        where: companyFilter,
+        take: 300,
+      }),
+      prisma.sale.findMany({
+        where: companyFilter,
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
+      company?.id
+        ? prisma.fiscalConfig.findUnique({ where: { companyId: company.id } })
+        : Promise.resolve(null),
+    ]);
+
+    let accountantEmail = "fiscal@contabilidade.com.br";
+    let accountantName = "CONTABILIDADE PARCEIRA";
+    try {
+      if (fiscal?.emitterEndpoint?.trim().startsWith("{")) {
+        const meta = JSON.parse(fiscal.emitterEndpoint);
+        if (meta.accountantEmail) accountantEmail = String(meta.accountantEmail);
+        if (meta.accountantName) accountantName = String(meta.accountantName).toUpperCase();
+      }
+    } catch {}
 
     const [year, month] = competencia.split("-").map(Number);
     const startDate = new Date(year || new Date().getFullYear(), (month || new Date().getMonth() + 1) - 1, 1);
@@ -41,7 +56,7 @@ export async function generateSpedAndXmlData(competencia: string) {
     lines.push(`|0000|018|0|${fmtDateSped(startDate)}|${fmtDateSped(endDate)}|${companyName}|${cnpj}||SP|123456789110|3550308|||A|1|`);
     lines.push(`|0001|0|`);
     lines.push(`|0005|${companyName}|01000000|AV PRINCIPAL|100||CENTRO|11999999999||contato@empresa.com.br|`);
-    lines.push(`|0100|CONTABILIDADE PARCEIRA|00011122233|1SP123456O0|${cnpj}|01000000|RUA CONTABIL|50||CENTRO|1133334444||fiscal@contabilidade.com.br|3550308|`);
+    lines.push(`|0100|${accountantName}|00011122233|1SP123456O0|${cnpj}|01000000|RUA CONTABIL|50||CENTRO|1133334444||${accountantEmail}|3550308|`);
     lines.push(`|0190|UN|UNIDADE|`);
     lines.push(`|0190|KG|QUILOGRAMA|`);
 
