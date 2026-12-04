@@ -45,6 +45,7 @@ import {
   getPriceChangesReport,
   getMonthlyAndStockValuationReports,
   getPeriodSummaryReport,
+  getAprilToNovemberSummaryReport,
 } from "@/actions/reports";
 import { listDeletedSalesAuditAdmin, DeletedSaleAuditRecord } from "@/actions/salesAdmin";
 import { getPurchasesBySupplierReport } from "@/actions/purchasesReport";
@@ -69,7 +70,8 @@ type ReportTabId =
   | "vendas-mensais"
   | "entradas-x-vendas"
   | "valor-estoque-vendas"
-  | "resumo-periodo";
+  | "resumo-periodo"
+  | "fechamento-abril-novembro";
 
 export default function ReportsPage() {
   const [activeTab, setActiveTab] = useState<ReportTabId>("dre-comparativo");
@@ -133,6 +135,20 @@ export default function ReportsPage() {
   });
   const [periodReport, setPeriodReport] = useState<any>(null);
   const [loadingPeriodReport, setLoadingPeriodReport] = useState(false);
+  const [aprNovReport, setAprNovReport] = useState<any>(null);
+  const [aprNovStart, setAprNovStart] = useState<string>("2026-04-01");
+  const [aprNovEnd, setAprNovEnd] = useState<string>("2026-11-30");
+  const [loadingAprNov, setLoadingAprNov] = useState<boolean>(false);
+
+  const loadAprNovSummary = async (sDate = aprNovStart, eDate = aprNovEnd) => {
+    setLoadingAprNov(true);
+    try {
+      const res = await getAprilToNovemberSummaryReport({ startDate: sDate, endDate: eDate });
+      if (res.success) setAprNovReport(res);
+    } finally {
+      setLoadingAprNov(false);
+    }
+  };
 
   const loadPeriodSummary = async (sDate = periodStart, eDate = periodEnd) => {
     setLoadingPeriodReport(true);
@@ -309,13 +325,14 @@ export default function ReportsPage() {
     setLoading(true);
     setReportsError(null);
     try {
-      const [resSettled, lossSettled, prodSettled, expSettled, monthlySettled] =
+      const [resSettled, lossSettled, prodSettled, expSettled, monthlySettled, aprNovSettled] =
         await Promise.allSettled([
           getAllReportsDashboardData(),
           getLossesReport(),
           getProductionByUserReport(),
           getExpirationsReport(),
           getMonthlyAndStockValuationReports(),
+          getAprilToNovemberSummaryReport({ startDate: aprNovStart, endDate: aprNovEnd }),
         ]);
 
       if (resSettled.status === "fulfilled") {
@@ -371,6 +388,9 @@ export default function ReportsPage() {
         if (monthlyRes.previousMonthKey) {
           setSelectedCompMonth(monthlyRes.previousMonthKey);
         }
+      }
+      if (aprNovSettled.status === "fulfilled" && aprNovSettled.value.success) {
+        setAprNovReport(aprNovSettled.value);
       }
       void loadPeriodSummary();
     } catch (err: any) {
@@ -475,10 +495,10 @@ export default function ReportsPage() {
       auditTypeFilter === "ALL"
         ? "Todos os Itens (Estoque, Insumos e Porções)"
         : auditTypeFilter === "INSUMO"
-        ? "Apenas Insumos / Matéria-Prima"
-        : auditTypeFilter === "PORCAO"
-        ? "Apenas Porções / Produção Própria"
-        : "Apenas Mercadorias de Revenda";
+          ? "Apenas Insumos / Matéria-Prima"
+          : auditTypeFilter === "PORCAO"
+            ? "Apenas Porções / Produção Própria"
+            : "Apenas Mercadorias de Revenda";
 
     downloadManualInventoryExcel({
       filename: `conferencia-balanco-contagem-manual-${dateSlug}.xls`,
@@ -493,8 +513,8 @@ export default function ReportsPage() {
           item.itemType === "INSUMO"
             ? "Insumo / Matéria-Prima"
             : item.itemType === "PORCAO"
-            ? "Porção / Produção Própria"
-            : item.section || "Revenda",
+              ? "Porção / Produção Própria"
+              : item.section || "Revenda",
         unit: item.unit,
         systemStock: Number(item.currentStock || 0),
       })),
@@ -516,10 +536,9 @@ export default function ReportsPage() {
         <tr>
           <td style="padding:7px;border:1px solid #bbb;font-family:monospace;font-weight:bold;">${item.code}</td>
           <td style="padding:7px;border:1px solid #bbb;font-weight:bold;">${item.name}</td>
-          <td style="padding:7px;border:1px solid #bbb;text-align:center;font-size:11px;">${
-            item.itemType === "INSUMO"
-              ? "Insumo / Matéria-Prima"
-              : item.itemType === "PORCAO"
+          <td style="padding:7px;border:1px solid #bbb;text-align:center;font-size:11px;">${item.itemType === "INSUMO"
+            ? "Insumo / Matéria-Prima"
+            : item.itemType === "PORCAO"
               ? "Porção / Produção Própria"
               : "Revenda"
           }</td>
@@ -547,15 +566,14 @@ export default function ReportsPage() {
           <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0d3b8e;padding-bottom:10px;">
             <div>
               <h2 style="margin:0;color:#0d3b8e;">RELATÓRIO DE CONFERÊNCIA FÍSICA DIÁRIA (BALANÇO)</h2>
-              <p style="margin:4px 0 0;font-size:12px;color:#444;">Filtro: <b>${
-                auditTypeFilter === "ALL"
-                  ? "Todos (Estoque, Insumos e Porções)"
-                  : auditTypeFilter === "INSUMO"
-                  ? "Apenas Insumos"
-                  : auditTypeFilter === "PORCAO"
-                  ? "Apenas Porções / Produção Própria"
-                  : "Apenas Mercadoria de Revenda"
-              }</b></p>
+              <p style="margin:4px 0 0;font-size:12px;color:#444;">Filtro: <b>${auditTypeFilter === "ALL"
+        ? "Todos (Estoque, Insumos e Porções)"
+        : auditTypeFilter === "INSUMO"
+          ? "Apenas Insumos"
+          : auditTypeFilter === "PORCAO"
+            ? "Apenas Porções / Produção Própria"
+            : "Apenas Mercadoria de Revenda"
+      }</b></p>
             </div>
             <div style="text-align:right;font-size:12px;">
               <div><b>${companyInfo?.tradeName || companyInfo?.name || "EMPRESA"}</b></div>
@@ -690,7 +708,7 @@ export default function ReportsPage() {
           monthlyStartDate || monthlyEndDate
             ? formatRangeBr(monthlyStartDate, monthlyEndDate)
             : monthlyReportsData?.entriesVsSales?.find((r: any) => r.monthKey === selectedCompMonth)?.label ||
-              "Mês de Referência";
+            "Mês de Referência";
         return {
           title: "15. Entradas x Vendas",
           period: compLabel,
@@ -705,6 +723,11 @@ export default function ReportsPage() {
         return {
           title: "17. Compras x Vendas x Estoque",
           period: formatRangeBr(periodStart, periodEnd),
+        };
+      case "fechamento-abril-novembro":
+        return {
+          title: "18. Fechamento Mensal (Compras + Custos - Vendas)",
+          period: formatRangeBr(aprNovStart, aprNovEnd),
         };
       default:
         return {
@@ -929,8 +952,8 @@ export default function ReportsPage() {
       stockSupplierFilter === "ALL"
         ? "Todos os Fornecedores"
         : stockSupplierFilter === "NONE"
-        ? "Sem Fornecedor Vinculado"
-        : stockSuppliersList.find((s) => s.id === stockSupplierFilter)?.name || stockSupplierFilter;
+          ? "Sem Fornecedor Vinculado"
+          : stockSuppliersList.find((s) => s.id === stockSupplierFilter)?.name || stockSupplierFilter;
 
     const rowsHtml = filteredStockReport
       .map(
@@ -1264,6 +1287,13 @@ export default function ReportsPage() {
             icon: <Calendar size={18} />,
             color: "indigo",
           },
+          {
+            id: "fechamento-abril-novembro" as const,
+            title: "18. Fechamento Abr–Nov",
+            subtitle: "Compras + Custos - Vendas x Estoque",
+            icon: <BarChart3 size={18} />,
+            color: "emerald",
+          },
         ].map((card) => {
           const active = activeTab === card.id;
           return (
@@ -1271,25 +1301,22 @@ export default function ReportsPage() {
               key={card.id}
               type="button"
               onClick={() => setActiveTab(card.id)}
-              className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 min-w-0 ${
-                active
-                  ? "bg-blue-600 text-white border-blue-700 shadow-sm shadow-blue-500/20"
-                  : "bg-white text-gray-800 border-gray-200 hover:border-blue-300"
-              }`}
+              className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 min-w-0 ${active
+                ? "bg-blue-600 text-white border-blue-700 shadow-sm shadow-blue-500/20"
+                : "bg-white text-gray-800 border-gray-200 hover:border-blue-300"
+                }`}
             >
               <div
-                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                  active ? "bg-white/20 text-white" : "bg-blue-50 text-blue-600"
-                }`}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${active ? "bg-white/20 text-white" : "bg-blue-50 text-blue-600"
+                  }`}
               >
                 {card.icon}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-[11px] font-black leading-tight truncate">{card.title}</div>
                 <div
-                  className={`text-[10px] mt-0.5 font-medium truncate ${
-                    active ? "text-blue-100" : "text-gray-500"
-                  }`}
+                  className={`text-[10px] mt-0.5 font-medium truncate ${active ? "text-blue-100" : "text-gray-500"
+                    }`}
                 >
                   {card.subtitle}
                 </div>
@@ -1420,8 +1447,8 @@ export default function ReportsPage() {
                         line.highlight === "result"
                           ? "bg-emerald-50 font-black text-sm text-emerald-950"
                           : line.bold
-                          ? "bg-gray-50/80 font-black text-gray-900"
-                          : "text-gray-700"
+                            ? "bg-gray-50/80 font-black text-gray-900"
+                            : "text-gray-700"
                       }
                     >
                       <td className={`p-3.5 ${!line.bold ? "pl-7" : ""}`}>{line.label}</td>
@@ -1435,19 +1462,17 @@ export default function ReportsPage() {
                         {line.isNegative ? "- " : ""}R$ {fmt(v3)}
                       </td>
                       <td
-                        className={`p-3.5 text-right font-mono font-bold ${
-                          diff >= 0 ? "text-emerald-700" : "text-red-600"
-                        }`}
+                        className={`p-3.5 text-right font-mono font-bold ${diff >= 0 ? "text-emerald-700" : "text-red-600"
+                          }`}
                       >
                         {diff >= 0 ? "+ " : "- "}R$ {fmt(Math.abs(diff))}
                       </td>
                       <td className="p-3.5 text-right font-mono">
                         <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                            pct >= 0
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-red-100 text-red-700"
-                          }`}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${pct >= 0
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-red-100 text-red-700"
+                            }`}
                         >
                           {pct >= 0 ? "↑" : "↓"} {Math.abs(pct).toFixed(1)}%
                         </span>
@@ -1672,19 +1697,18 @@ export default function ReportsPage() {
                       </td>
                       <td className="p-3.5 text-center">
                         <span
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-black border ${
-                            c.status === "EM_POSSE"
-                              ? "bg-amber-100 text-amber-800 border-amber-300"
-                              : c.status === "DEVOLVIDO"
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-black border ${c.status === "EM_POSSE"
+                            ? "bg-amber-100 text-amber-800 border-amber-300"
+                            : c.status === "DEVOLVIDO"
                               ? "bg-emerald-100 text-emerald-800 border-emerald-300"
                               : "bg-red-100 text-red-700 border-red-200"
-                          }`}
+                            }`}
                         >
                           {c.status === "EM_POSSE"
                             ? "EM POSSE DO CLIENTE"
                             : c.status === "DEVOLVIDO"
-                            ? "DEVOLVIDO"
-                            : "MANUTENÇÃO"}
+                              ? "DEVOLVIDO"
+                              : "MANUTENÇÃO"}
                         </span>
                       </td>
                       <td className="p-3.5 text-right print:hidden">
@@ -1900,11 +1924,10 @@ export default function ReportsPage() {
               <button
                 type="button"
                 onClick={() => setStockAbcFilter(stockAbcFilter === "A" ? "ALL" : "A")}
-                className={`text-left p-3 rounded-xl border transition-all ${
-                  stockAbcFilter === "A"
-                    ? "bg-blue-600 text-white border-blue-700"
-                    : "bg-white hover:border-blue-300 border-blue-200 text-gray-800"
-                }`}
+                className={`text-left p-3 rounded-xl border transition-all ${stockAbcFilter === "A"
+                  ? "bg-blue-600 text-white border-blue-700"
+                  : "bg-white hover:border-blue-300 border-blue-200 text-gray-800"
+                  }`}
               >
                 <div className="text-[10px] font-black uppercase tracking-wider opacity-80">
                   Ideia 1 • Curva ABC (80% do Valor)
@@ -1922,11 +1945,10 @@ export default function ReportsPage() {
                 onClick={() =>
                   setStockStatusFilter(stockStatusFilter === "STALE_30" ? "ALL" : "STALE_30")
                 }
-                className={`text-left p-3 rounded-xl border transition-all ${
-                  stockStatusFilter === "STALE_30"
-                    ? "bg-amber-600 text-white border-amber-700"
-                    : "bg-white hover:border-amber-300 border-amber-200 text-gray-800"
-                }`}
+                className={`text-left p-3 rounded-xl border transition-all ${stockStatusFilter === "STALE_30"
+                  ? "bg-amber-600 text-white border-amber-700"
+                  : "bg-white hover:border-amber-300 border-amber-200 text-gray-800"
+                  }`}
               >
                 <div className="text-[10px] font-black uppercase tracking-wider opacity-80">
                   Ideia 2 • Capital Parado (+30 dias)
@@ -1946,11 +1968,10 @@ export default function ReportsPage() {
                     stockStatusFilter === "ZERO_OR_NEGATIVE" ? "ALL" : "ZERO_OR_NEGATIVE"
                   )
                 }
-                className={`text-left p-3 rounded-xl border transition-all ${
-                  stockStatusFilter === "ZERO_OR_NEGATIVE"
-                    ? "bg-red-600 text-white border-red-700"
-                    : "bg-white hover:border-red-300 border-red-200 text-gray-800"
-                }`}
+                className={`text-left p-3 rounded-xl border transition-all ${stockStatusFilter === "ZERO_OR_NEGATIVE"
+                  ? "bg-red-600 text-white border-red-700"
+                  : "bg-white hover:border-red-300 border-red-200 text-gray-800"
+                  }`}
               >
                 <div className="text-[10px] font-black uppercase tracking-wider opacity-80">
                   Ideia 3 • Ruptura &amp; Auditoria Negativa
@@ -2001,11 +2022,10 @@ export default function ReportsPage() {
                     key={t.key}
                     type="button"
                     onClick={() => setStockItemTypeFilter(t.key)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer ${
-                      active
-                        ? "bg-blue-600 text-white border-blue-700 shadow-xs"
-                        : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-blue-50"
-                    }`}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer ${active
+                      ? "bg-blue-600 text-white border-blue-700 shadow-xs"
+                      : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-blue-50"
+                      }`}
                   >
                     {t.label} ({count})
                   </button>
@@ -2089,23 +2109,23 @@ export default function ReportsPage() {
                   stockStatusFilter !== "ALL" ||
                   stockAbcFilter !== "ALL" ||
                   searchQuery) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setStockSectionFilter("ALL");
-                      setStockItemTypeFilter("ALL");
-                      setStockSupplierFilter("ALL");
-                      setStockStatusFilter("ALL");
-                      setStockAbcFilter("ALL");
-                      setStockSortBy("NAME");
-                    }}
-                    className="px-2.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold"
-                    title="Limpar filtros"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setStockSectionFilter("ALL");
+                        setStockItemTypeFilter("ALL");
+                        setStockSupplierFilter("ALL");
+                        setStockStatusFilter("ALL");
+                        setStockAbcFilter("ALL");
+                        setStockSortBy("NAME");
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold"
+                      title="Limpar filtros"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
               </div>
             </div>
           </div>
@@ -2141,8 +2161,8 @@ export default function ReportsPage() {
                       p.abcClass === "A"
                         ? "bg-blue-100 text-blue-800 border-blue-200"
                         : p.abcClass === "B"
-                        ? "bg-amber-100 text-amber-800 border-amber-200"
-                        : "bg-gray-100 text-gray-600 border-gray-200";
+                          ? "bg-amber-100 text-amber-800 border-amber-200"
+                          : "bg-gray-100 text-gray-600 border-gray-200";
                     return (
                       <tr
                         key={p.id}
@@ -2150,8 +2170,8 @@ export default function ReportsPage() {
                           isNeg
                             ? "bg-red-50/60 hover:bg-red-50"
                             : idx % 2 === 0
-                            ? "bg-white hover:bg-blue-50/40"
-                            : "bg-slate-50/50 hover:bg-blue-50/40"
+                              ? "bg-white hover:bg-blue-50/40"
+                              : "bg-slate-50/50 hover:bg-blue-50/40"
                         }
                       >
                         <td className="p-3 align-top">
@@ -2182,8 +2202,8 @@ export default function ReportsPage() {
                               isNeg
                                 ? "text-red-600"
                                 : isZero
-                                ? "text-amber-600"
-                                : "text-gray-900"
+                                  ? "text-amber-600"
+                                  : "text-gray-900"
                             }
                           >
                             {p.currentStock} {p.unit}
@@ -2204,11 +2224,10 @@ export default function ReportsPage() {
                         <td className="p-3 text-center align-top">
                           <div className="inline-flex items-center gap-1">
                             <span
-                              className={`font-mono font-bold ${
-                                p.marginPercent < 15
-                                  ? "text-red-600"
-                                  : "text-emerald-700"
-                              }`}
+                              className={`font-mono font-bold ${p.marginPercent < 15
+                                ? "text-red-600"
+                                : "text-emerald-700"
+                                }`}
                             >
                               {Number(p.marginPercent || 0).toFixed(1)}%
                             </span>
@@ -2314,11 +2333,10 @@ export default function ReportsPage() {
                   key={btn.key}
                   type="button"
                   onClick={() => setAuditTypeFilter(btn.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    auditTypeFilter === btn.key
-                      ? "bg-rose-600 text-white shadow-xs"
-                      : "text-gray-600 hover:text-gray-900"
-                  }`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${auditTypeFilter === btn.key
+                    ? "bg-rose-600 text-white shadow-xs"
+                    : "text-gray-600 hover:text-gray-900"
+                    }`}
                 >
                   {btn.label}
                 </button>
@@ -2360,19 +2378,18 @@ export default function ReportsPage() {
                       <td className="p-3.5 font-bold text-gray-900">{item.name}</td>
                       <td className="p-3.5 text-center">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                            item.itemType === "INSUMO"
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : item.itemType === "PORCAO"
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${item.itemType === "INSUMO"
+                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                            : item.itemType === "PORCAO"
                               ? "bg-purple-50 text-purple-800 border-purple-200"
                               : "bg-blue-50 text-blue-700 border-blue-200"
-                          }`}
+                            }`}
                         >
                           {item.itemType === "INSUMO"
                             ? "INSUMO"
                             : item.itemType === "PORCAO"
-                            ? "PORÇÃO / PRODUÇÃO"
-                            : "REVENDA"}
+                              ? "PORÇÃO / PRODUÇÃO"
+                              : "REVENDA"}
                         </span>
                       </td>
                       <td className="p-3.5 text-center font-bold text-gray-600">{item.unit}</td>
@@ -2470,8 +2487,7 @@ export default function ReportsPage() {
                             r.lossType
                           )}";${r.quantity};"${r.productUnit}";${r.unitCost.toFixed(
                             2
-                          )};${r.totalLoss.toFixed(2)};"${r.userName}";"${r.reason}";"${
-                            r.supplierName || ""
+                          )};${r.totalLoss.toFixed(2)};"${r.userName}";"${r.reason}";"${r.supplierName || ""
                           }"`
                       )
                     )
@@ -2721,10 +2737,8 @@ export default function ReportsPage() {
                   "Data;Produto;Quantidade;Unidade;Custo_Insumos;Lote;Validade;Produtor;Observacoes",
                   prodLogs.map(
                     (l) =>
-                      `"${l.dateFormatted}";"${l.productName}";${l.quantityProduced};"${
-                        l.productUnit
-                      }";${Number(l.totalCost || 0).toFixed(2)};"${l.batchNumber}";"${
-                        l.expirationDateFormatted
+                      `"${l.dateFormatted}";"${l.productName}";${l.quantityProduced};"${l.productUnit
+                      }";${Number(l.totalCost || 0).toFixed(2)};"${l.batchNumber}";"${l.expirationDateFormatted
                       }";"${l.userName}";"${l.notes || ""}"`
                   )
                 )
@@ -2823,9 +2837,8 @@ export default function ReportsPage() {
                           setProdUserFilter(next);
                           reloadProductionReport({ userId: next });
                         }}
-                        className={`cursor-pointer transition-colors ${
-                          prodUserFilter === u.userId ? "bg-indigo-50" : "hover:bg-indigo-50/40"
-                        }`}
+                        className={`cursor-pointer transition-colors ${prodUserFilter === u.userId ? "bg-indigo-50" : "hover:bg-indigo-50/40"
+                          }`}
                       >
                         <td className="p-3 font-black text-gray-900">{u.userName}</td>
                         <td className="p-3 text-gray-500 font-mono text-[11px]">{u.userRole}</td>
@@ -2987,8 +3000,7 @@ export default function ReportsPage() {
                       "Produto;Lote;Origem;Quantidade;Unidade;Validade;Dias_Restantes;Custo_Unitario;Custo_Em_Risco",
                       filteredExp.map(
                         (i) =>
-                          `"${i.productName}";"${i.batchNumber}";"${i.source}";${i.quantity};"${
-                            i.unit
+                          `"${i.productName}";"${i.batchNumber}";"${i.source}";${i.quantity};"${i.unit
                           }";"${i.expirationDateFormatted}";${i.daysLeft};${i.unitCost.toFixed(
                             2
                           )};${i.costAtRisk.toFixed(2)}`
@@ -3014,9 +3026,8 @@ export default function ReportsPage() {
                   key={c.key}
                   type="button"
                   onClick={() => setExpBucketFilter(expBucketFilter === c.key ? "ALL" : c.key)}
-                  className={`text-left bg-white border rounded-xl p-3 transition-all cursor-pointer ${
-                    expBucketFilter === c.key ? "border-orange-500 ring-2 ring-orange-500/20" : "border-gray-200"
-                  }`}
+                  className={`text-left bg-white border rounded-xl p-3 transition-all cursor-pointer ${expBucketFilter === c.key ? "border-orange-500 ring-2 ring-orange-500/20" : "border-gray-200"
+                    }`}
                 >
                   <span className="text-[10px] font-bold uppercase text-gray-500 block">{c.label}</span>
                   <span className={`text-lg font-black font-mono block ${c.tone}`}>
@@ -3316,13 +3327,13 @@ export default function ReportsPage() {
         const q = deletedSearch.trim().toLowerCase();
         const filteredDeleted = q
           ? deletedSalesRows.filter(
-              (l) =>
-                l.code.toLowerCase().includes(q) ||
-                l.customerName.toLowerCase().includes(q) ||
-                l.reason.toLowerCase().includes(q) ||
-                l.deletedBy.toLowerCase().includes(q) ||
-                (l.invoiceInfo || "").toLowerCase().includes(q)
-            )
+            (l) =>
+              l.code.toLowerCase().includes(q) ||
+              l.customerName.toLowerCase().includes(q) ||
+              l.reason.toLowerCase().includes(q) ||
+              l.deletedBy.toLowerCase().includes(q) ||
+              (l.invoiceInfo || "").toLowerCase().includes(q)
+          )
           : deletedSalesRows;
         const totalDeletedVal = filteredDeleted.reduce((acc, l) => acc + (l.total || 0), 0);
 
@@ -3662,13 +3673,12 @@ export default function ReportsPage() {
                           <td className="px-3 py-2 font-mono font-bold text-gray-900">{r.invoiceNum}</td>
                           <td className="px-3 py-2">
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                r.origin === "SAIPOS"
-                                  ? "bg-amber-100 text-amber-800"
-                                  : r.origin === "RADAR"
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${r.origin === "SAIPOS"
+                                ? "bg-amber-100 text-amber-800"
+                                : r.origin === "RADAR"
                                   ? "bg-blue-100 text-blue-800"
                                   : "bg-emerald-100 text-emerald-800"
-                              }`}
+                                }`}
                             >
                               {r.originLabel || r.origin}
                             </span>
@@ -3905,17 +3915,15 @@ export default function ReportsPage() {
                       <div className="text-[11px] text-emerald-600">{activeComp.salesCount} venda(s) concluída(s)</div>
                     </div>
                     <div
-                      className={`p-4 rounded-xl border ${
-                        activeComp.balance >= 0
-                          ? "bg-blue-50 border-blue-200"
-                          : "bg-rose-50 border-rose-200"
-                      }`}
+                      className={`p-4 rounded-xl border ${activeComp.balance >= 0
+                        ? "bg-blue-50 border-blue-200"
+                        : "bg-rose-50 border-rose-200"
+                        }`}
                     >
                       <div className="text-[10px] font-black uppercase text-gray-700">Saldo (Vendas - Entradas)</div>
                       <div
-                        className={`text-lg font-black font-mono mt-1 ${
-                          activeComp.balance >= 0 ? "text-blue-700" : "text-rose-700"
-                        }`}
+                        className={`text-lg font-black font-mono mt-1 ${activeComp.balance >= 0 ? "text-blue-700" : "text-rose-700"
+                          }`}
                       >
                         R$ {fmt(activeComp.balance)}
                       </div>
@@ -3969,9 +3977,8 @@ export default function ReportsPage() {
                             R$ {fmt(r.salesAmount)}
                           </td>
                           <td
-                            className={`px-4 py-2.5 text-right font-mono font-black ${
-                              r.balance >= 0 ? "text-blue-700" : "text-rose-600"
-                            }`}
+                            className={`px-4 py-2.5 text-right font-mono font-black ${r.balance >= 0 ? "text-blue-700" : "text-rose-600"
+                              }`}
                           >
                             R$ {fmt(r.balance)}
                           </td>
@@ -4307,6 +4314,145 @@ export default function ReportsPage() {
                     </td>
                   </tr>
                 )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ───────────────────────────────────────────────────────────────────────
+          ABA 18: FECHAMENTO MENSAL ABRIL A NOVEMBRO (COMPRAS + CUSTOS - VENDAS = ESTOQUE)
+      ─────────────────────────────────────────────────────────────────────── */}
+      {activeTab === "fechamento-abril-novembro" && (
+        <div className="bg-white border border-gray-200 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-6 py-4 bg-gradient-to-r from-emerald-800 to-teal-700 text-white flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">
+                Apuração Mês a Mês ({formatRangeBr(aprNovStart, aprNovEnd)})
+              </span>
+              <h2 className="text-base font-black">
+                18. Compras + Custos - Vendas x Estoque Atual
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <div className="flex items-center gap-1.5 bg-white/15 px-2.5 py-1.5 rounded-xl text-xs">
+                <span className="font-bold text-emerald-100">De:</span>
+                <input
+                  type="date"
+                  value={aprNovStart}
+                  onChange={(e) => setAprNovStart(e.target.value)}
+                  className="bg-white text-gray-900 rounded-lg px-2 py-1 text-xs font-semibold"
+                />
+                <span className="font-bold text-emerald-100">Até:</span>
+                <input
+                  type="date"
+                  value={aprNovEnd}
+                  onChange={(e) => setAprNovEnd(e.target.value)}
+                  className="bg-white text-gray-900 rounded-lg px-2 py-1 text-xs font-semibold"
+                />
+                <button
+                  type="button"
+                  onClick={() => void loadAprNovSummary(aprNovStart, aprNovEnd)}
+                  disabled={loadingAprNov}
+                  className="px-3 py-1 bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg font-black cursor-pointer disabled:opacity-60"
+                >
+                  {loadingAprNov ? "Buscando..." : "Pesquisar"}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer"
+              >
+                <Printer size={14} /> Imprimir / PDF
+              </button>
+            </div>
+          </div>
+
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 border-b border-gray-100 bg-gray-50/60">
+            <div className="p-3.5 rounded-xl bg-white border border-gray-200">
+              <div className="text-[10px] font-black uppercase text-gray-500">Total Compras (Abr–Nov)</div>
+              <div className="text-lg font-black font-mono text-indigo-700 mt-1">
+                R$ {fmt(aprNovReport?.totals?.purchasesTotal || 0)}
+              </div>
+              <div className="text-[11px] text-gray-500">{aprNovReport?.totals?.purchasesCount || 0} nota(s)</div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-white border border-gray-200">
+              <div className="text-[10px] font-black uppercase text-gray-500">Custos / Despesas (Abr–Nov)</div>
+              <div className="text-lg font-black font-mono text-amber-700 mt-1">
+                R$ {fmt(aprNovReport?.totals?.operatingCosts || 0)}
+              </div>
+              <div className="text-[11px] text-gray-500">Lançamentos financeiros de saída</div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-white border border-gray-200">
+              <div className="text-[10px] font-black uppercase text-gray-500">Total Vendas (Abr–Nov)</div>
+              <div className="text-lg font-black font-mono text-emerald-700 mt-1">
+                R$ {fmt(aprNovReport?.totals?.salesTotal || 0)}
+              </div>
+              <div className="text-[11px] text-gray-500">{aprNovReport?.totals?.salesCount || 0} venda(s)</div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-white border border-gray-200">
+              <div className="text-[10px] font-black uppercase text-gray-500">Compras + Custos - Vendas</div>
+              <div className="text-lg font-black font-mono text-slate-900 mt-1">
+                R$ {fmt(aprNovReport?.totals?.netBalance || 0)}
+              </div>
+              <div className="text-[11px] text-gray-500">Diferença acumulada no período</div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200">
+              <div className="text-[10px] font-black uppercase text-blue-700">Estoque Atual (Custo / Venda)</div>
+              <div className="text-sm font-black font-mono text-blue-950 mt-1">
+                Custo: R$ {fmt(aprNovReport?.currentStockCost || 0)}
+              </div>
+              <div className="text-xs font-bold font-mono text-blue-700">
+                Venda: R$ {fmt(aprNovReport?.currentStockSale || 0)}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-5 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black uppercase text-gray-600">
+                <tr>
+                  <th className="px-3 py-2.5">Mês / Ano</th>
+                  <th className="px-3 py-2.5 text-right">Compras (NF-e)</th>
+                  <th className="px-3 py-2.5 text-right">Custos / Despesas</th>
+                  <th className="px-3 py-2.5 text-right">Vendas</th>
+                  <th className="px-3 py-2.5 text-right">Compras + Custos - Vendas</th>
+                  <th className="px-3 py-2.5 text-right">Estoque Atual (Custo)</th>
+                  <th className="px-3 py-2.5">Status dos Dados</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {(aprNovReport?.rows || []).map((r: any) => {
+                  const missingNotes = !r.hasPurchases && !r.hasSales
+                    ? "Faltam Compras, Custos e Vendas (Saipos)"
+                    : !r.hasPurchases
+                      ? "Faltam Notas de Compra (Saipos) e Custos"
+                      : !r.hasCosts
+                        ? "Compras e Vendas OK • Sem despesas lançadas"
+                        : "Completo";
+                  return (
+                    <tr key={r.monthKey} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 font-black text-gray-900">{r.label}</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-indigo-700 font-bold">
+                        R$ {fmt(r.purchasesTotal)} <span className="text-[10px] text-gray-400">({r.purchasesCount})</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-amber-700">
+                        R$ {fmt(r.operatingCosts)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-emerald-700 font-bold">
+                        R$ {fmt(r.salesTotal)} <span className="text-[10px] text-gray-400">({r.salesCount})</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-black text-gray-900">
+                        R$ {fmt(r.netBalance)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-blue-800">
+                        R$ {fmt(aprNovReport?.currentStockCost || 0)}
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px] text-gray-600">{missingNotes}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

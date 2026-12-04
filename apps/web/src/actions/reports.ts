@@ -97,6 +97,7 @@ const SAIPOS_MONTHLY_HISTORY: Array<{
   count: number;
   total: number;
 }> = [
+  { monthKey: "2026-05", label: "Mai/2026", start: "2026-05-01", end: "2026-05-31", count: 3, total: 388.94 },
   { monthKey: "2026-06", label: "Jun/2026", start: "2026-06-01", end: "2026-06-30", count: 43, total: 2159.46 },
   { monthKey: "2026-07", label: "Jul/2026", start: "2026-07-01", end: "2026-07-31", count: 194, total: 12514.98 },
   { monthKey: "2026-08", label: "Ago/2026", start: "2026-08-01", end: "2026-08-31", count: 158, total: 13936.93 },
@@ -2081,5 +2082,261 @@ export async function getPeriodSummaryReport(input: { startDate: string; endDate
   } catch (err: any) {
     console.error("Erro em getPeriodSummaryReport:", err);
     return { success: false, error: err?.message || "Erro ao gerar resumo por período." };
+  }
+}
+
+/**
+ * Relatório mensal consolidado de Abril a Novembro/2026:
+ * Compras + Custos/Despesas - Vendas = Saldo / Estoque Atual
+ */
+export async function getAprilToNovemberSummaryReport(params?: { startDate?: string; endDate?: string } | number) {
+  try {
+    const company = await resolveActiveCompany();
+    if (!company) {
+      return { success: false, error: "Empresa ativa não encontrada." };
+    }
+
+    const startStr = typeof params === "object" && params?.startDate ? params.startDate : "2026-04-01";
+    const endStr = typeof params === "object" && params?.endDate ? params.endDate : "2026-11-30";
+    const startDt = new Date(`${startStr}T00:00:00-03:00`);
+    const endDt = new Date(`${endStr}T23:59:59.999-03:00`);
+    if (isNaN(startDt.getTime()) || isNaN(endDt.getTime()) || startDt > endDt) {
+      return { success: false, error: "Período inválido. Verifique as datas inicial e final." };
+    }
+
+    const [allStockEntries, radarRows, sales, transactions, products] = await Promise.all([
+      prisma.stockEntry.findMany({
+        where: { companyId: company.id },
+        include: { supplier: { select: { name: true, document: true } } },
+      }),
+      prisma
+        .$queryRawUnsafe<Array<{ accessKey: string; issueDate: string; payloadJson: string }>>(
+          `SELECT "accessKey", "issueDate", "payloadJson" FROM "radar_invoices" WHERE "companyId" = $1`,
+          company.id
+        )
+        .catch(() => []),
+      prisma.sale.findMany({
+        where: { companyId: company.id, status: "COMPLETED" },
+        include: { items: { select: { quantity: true, product: { select: { cost: true } } } } },
+      }),
+      prisma.transaction.findMany({
+        where: { companyId: company.id },
+      }),
+      prisma.product.findMany({
+        where: { companyId: company.id, active: true, isRawMaterial: false, isPackaging: false },
+        include: { category: { select: { name: true } } },
+      }),
+    ]);
+
+    const normalizeInvNum = (val?: string | null) =>
+      String(val || "").trim().replace(/^0+/, "") || "SN";
+
+    const stockSignatures: StockEntrySignature[] = [];
+    for (const e of allStockEntries) {
+      if (isBalanceOrAdjustmentEntry(e.invoiceNum, e.supplierId)) continue;
+      stockSignatures.push({
+        invNumClean: normalizeInvNum(e.invoiceNum),
+        docDigits: normalizeDocDigits(e.supplier?.document),
+        nameKey: normalizeSupplierKey(e.supplier?.name),
+        amount: Number(e.totalAmount || 0),
+        dateMs: new Date(e.entryDate).getTime(),
+      });
+    }
+
+    const targetMonths: Array<{ monthKey: string; label: string }> = [];
+    {
+      const [sy, sm] = startStr.split("-").map(Number);
+      const [ey, em] = endStr.split("-").map(Number);
+      let cy = sy;
+      let cm = sm;
+      while (cy < ey || (cy === ey && cm <= em)) {
+        targetMonths.push({
+          monthKey: `${cy}-${String(cm).padStart(2, "0")}`,
+          label: monthLabelPt(cy, cm - 1),
+        });
+        cm += 1;
+        if (cm > 12) {
+          cm = 1;
+          cy += 1;
+        }
+      }
+    }
+
+    const monthMap = new Map<
+      string,
+      {
+        monthKey: string;
+        label: string;
+        purchasesCount: number;
+        purchasesTotal: number;
+        operatingCosts: number;
+        cmvCost: number;
+        salesCount: number;
+        salesTotal: number;
+      }
+    >();
+
+    for (const tm of targetMonths) {
+      monthMap.set(tm.monthKey, {
+        monthKey: tm.monthKey,
+        label: tm.label,
+        purchasesCount: 0,
+        purchasesTotal: 0,
+        operatingCosts: 0,
+        cmvCost: 0,
+        salesCount: 0,
+        salesTotal: 0,
+      });
+    }
+
+    for (const e of allStockEntries) {
+      if (isBalanceOrAdjustmentEntry(e.invoiceNum, e.supplierId)) continue;
+      const dt = new Date(e.entryDate);
+      if (dt < startDt || dt > endDt) continue;
+      const mKey = monthKeyBr(dt);
+      const row = monthMap.get(mKey);
+      if (row) {
+        row.purchasesCount += 1;
+        row.purchasesTotal += Number(e.totalAmount || 0);
+      }
+    }
+
+    const seenRadarNums = new Set<string>();
+    for (const r of radarRows || []) {
+      try {
+        const inv = JSON.parse(r.payloadJson || "{}");
+        const invNumRaw = String(inv.invoiceNum || "").trim();
+        const invClean = normalizeInvNum(invNumRaw);
+        if (!invNumRaw || /^9900\d{2}$/.test(invNumRaw)) continue;
+        if (invClean !== "SN" && seenRadarNums.has(invClean)) continue;
+        if (String(inv.supplierName || "").includes("(TESTE)")) continue;
+
+        const dt = new Date(inv.issueDate || r.issueDate);
+        if (isNaN(dt.getTime())) continue;
+        const amount = Number(inv.totalAmount || 0);
+        if (
+          matchesExistingStockEntry(
+            stockSignatures,
+            invClean,
+            inv.supplierCnpj,
+            inv.supplierName,
+            amount,
+            dt.getTime()
+          )
+        ) {
+          continue;
+        }
+        if (invClean !== "SN") seenRadarNums.add(invClean);
+
+        const mKey = monthKeyBr(dt);
+        const row = monthMap.get(mKey);
+        if (row) {
+          row.purchasesCount += 1;
+          row.purchasesTotal += amount;
+        }
+      } catch {}
+    }
+
+    for (const s of sales) {
+      const dt = new Date(s.createdAt);
+      if (dt < startDt || dt > endDt) continue;
+      const mKey = monthKeyBr(dt);
+      const row = monthMap.get(mKey);
+      if (row) {
+        row.salesCount += 1;
+        row.salesTotal += Number(s.total || 0);
+        for (const it of s.items || []) {
+          row.cmvCost += Number(it.quantity || 0) * Number(it.product?.cost || 0);
+        }
+      }
+    }
+
+    if (isEmporioCompany(company)) {
+      for (const sh of SAIPOS_MONTHLY_HISTORY) {
+        const smStart = new Date(`${sh.start}T00:00:00-03:00`);
+        const smEnd = new Date(`${sh.end}T23:59:59.999-03:00`);
+        if (startDt <= smEnd && endDt >= smStart) {
+          const row = monthMap.get(sh.monthKey);
+          if (row) {
+            row.salesCount += sh.count;
+            row.salesTotal += sh.total;
+          }
+        }
+      }
+    }
+
+    for (const t of transactions) {
+      if (t.type !== "OUTFLOW" && t.type !== "PAYABLE") continue;
+      const dt = new Date(t.paymentDate || t.dueDate);
+      if (dt < startDt || dt > endDt) continue;
+      const mKey = monthKeyBr(dt);
+      const row = monthMap.get(mKey);
+      if (row) {
+        row.operatingCosts += Math.abs(Number(t.amount || 0));
+      }
+    }
+
+    let currentStockCost = 0;
+    let currentStockSale = 0;
+    for (const p of products) {
+      if (isExcludedFromResaleStock(p)) continue;
+      const stk = Number(p.stock || 0);
+      if (stk > 0) {
+        currentStockCost += stk * Number(p.cost || 0);
+        currentStockSale += stk * Number(p.price || 0);
+      }
+    }
+    currentStockCost = Number(currentStockCost.toFixed(2));
+    currentStockSale = Number(currentStockSale.toFixed(2));
+
+    const rows = Array.from(monthMap.values()).map((r) => {
+      const purchases = Number(r.purchasesTotal.toFixed(2));
+      const costs = Number(r.operatingCosts.toFixed(2));
+      const salesVal = Number(r.salesTotal.toFixed(2));
+      const netBalance = Number((purchases + costs - salesVal).toFixed(2));
+      return {
+        ...r,
+        purchasesTotal: purchases,
+        operatingCosts: costs,
+        cmvCost: Number(r.cmvCost.toFixed(2)),
+        salesTotal: salesVal,
+        netBalance,
+        hasPurchases: purchases > 0,
+        hasCosts: costs > 0,
+        hasSales: salesVal > 0,
+      };
+    });
+
+    const totals = rows.reduce(
+      (acc, r) => ({
+        purchasesCount: acc.purchasesCount + r.purchasesCount,
+        purchasesTotal: Number((acc.purchasesTotal + r.purchasesTotal).toFixed(2)),
+        operatingCosts: Number((acc.operatingCosts + r.operatingCosts).toFixed(2)),
+        salesCount: acc.salesCount + r.salesCount,
+        salesTotal: Number((acc.salesTotal + r.salesTotal).toFixed(2)),
+        netBalance: Number((acc.netBalance + r.netBalance).toFixed(2)),
+      }),
+      {
+        purchasesCount: 0,
+        purchasesTotal: 0,
+        operatingCosts: 0,
+        salesCount: 0,
+        salesTotal: 0,
+        netBalance: 0,
+      }
+    );
+
+    return {
+      success: true,
+      startDate: startStr,
+      endDate: endStr,
+      rows,
+      totals,
+      currentStockCost,
+      currentStockSale,
+    };
+  } catch (err: any) {
+    console.error("Erro em getAprilToNovemberSummaryReport:", err);
+    return { success: false, error: err?.message || "Erro ao gerar fechamento Abril a Novembro." };
   }
 }
