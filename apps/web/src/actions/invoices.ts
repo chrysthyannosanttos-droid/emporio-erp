@@ -1406,22 +1406,74 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
   }
 }
 
+function parseReceiptOcrText(ocrText: string) {
+  const lines = ocrText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Chave de 44 dígitos mesmo com espaços/quebras
+  const spacedKeyMatch = ocrText.match(/(?:\d[\s.-]*){44}/);
+  const accessKey = spacedKeyMatch ? spacedKeyMatch[0].replace(/\D/g, "").slice(0, 44) : "";
+
+  const cnpjMatch = ocrText.match(/(\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2})/);
+  const supplierCnpj = cnpjMatch ? cnpjMatch[1] : "";
+
+  const numMatch = ocrText.match(/(?:NFC-?e\s*n[°ºo.]*|Extrato\s*n[°ºo.]*|N[°º]\s*)\s*0*(\d{1,9})/i);
+  const invoiceNum = numMatch ? numMatch[1] : "";
+
+  const serMatch = ocrText.match(/S[ée]rie[:\s]*0*(\d{1,3})/i);
+  const series = serMatch ? serMatch[1] : "";
+
+  const dateMatch = ocrText.match(/(\d{2})\/(\d{2})\/(20\d{2})/);
+  const issueDate = dateMatch ? `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}` : "";
+
+  const isConsumerFinal = /consumidor\s+(?:final|n[ãa]o\s+identificado)/i.test(ocrText);
+
+  let supplierName = "";
+  for (const line of lines.slice(0, 8)) {
+    if (line.length >= 4 && !/SEM VALOR FISCAL|CNPJ|IE:|RUA|AV\.|NFC-e|DOCUMENTO/i.test(line) && /[A-Z]{3,}/.test(line)) {
+      supplierName = line.replace(/\s+/g, " ").trim();
+      break;
+    }
+  }
+
+  const items: Array<{ name: string; barcode?: string; unit: string; quantity: number; unitCost: number }> = [];
+  // Padrão típico de cupom NFC-e: "001 20182 PAPEL TOALHA MIL 1 UND X 7,49 7,49" ou "LARANJA PERA 2,409 KG X 2,25 5,42"
+  const itemRegex = /^(?:\d{3}\s+)?(?:(\d{4,14})\s+)?(.+?)\s+(\d+(?:[.,]\d+)?)\s*(UN|UND|KG|G|L|LT|ML|CX|PCT|PC|FD|M)\s*[xX*]\s*(\d+(?:[.,]\d{2}))(?:\s+\d+(?:[.,]\d{2}))?$/i;
+  for (const line of lines) {
+    const m = line.match(itemRegex);
+    if (m) {
+      const barcode = m[1] || undefined;
+      const name = m[2].replace(/\s+/g, " ").trim();
+      const qty = parseFloat(m[3].replace(",", ".")) || 1;
+      const unit = (m[4] || "UN").toUpperCase().replace("UND", "UN");
+      const unitCost = parseFloat(m[5].replace(",", ".")) || 0;
+      if (name.length >= 2 && !/TOTAL|TROCO|VALOR|TRIBUTOS/i.test(name)) {
+        items.push({ name, barcode, unit, quantity: qty, unitCost });
+      }
+    }
+  }
+
+  return { accessKey, supplierCnpj, supplierName, invoiceNum, series, issueDate, isConsumerFinal, items };
+}
+
 /**
  * Lê cupom fiscal (NFC-e / SAT / Consumidor Final) a partir de:
  * - QR Code (texto/URL da SEFAZ)
- * - Foto/Imagem do cupom via IA (Gemini Vision)
+ * - Foto/Imagem do cupom via IA (Gemini Vision) ou OCR local (Tesseract)
  * - Chave de acesso de 44 dígitos
  */
 export async function parseReceiptCouponAction(input: {
   imageBase64?: string;
   qrText?: string;
   accessKey?: string;
+  ocrText?: string;
 }) {
   try {
     const company = await resolveActiveCompany();
     const cleanText = String(input.qrText || input.accessKey || "").trim();
-    const keyMatch = cleanText.match(/\d{44}/);
-    const extractedKey = keyMatch ? keyMatch[0] : "";
+    let extractedKey = (cleanText.match(/\d{44}/) || [])[0] || "";
 
     let invoiceNum = "";
     let series = "1";
@@ -1438,16 +1490,35 @@ export async function parseReceiptCouponAction(input: {
     }> = [];
     const notes: string[] = [];
 
+    if (input.ocrText) {
+      const ocr = parseReceiptOcrText(input.ocrText);
+      if (!extractedKey && ocr.accessKey.length === 44) extractedKey = ocr.accessKey;
+      if (ocr.invoiceNum) invoiceNum = ocr.invoiceNum;
+      if (ocr.series) series = ocr.series;
+      if (ocr.issueDate) issueDate = ocr.issueDate;
+      if (ocr.supplierCnpj) supplierCnpj = ocr.supplierCnpj;
+      if (ocr.supplierName) supplierName = ocr.supplierName;
+      if (ocr.isConsumerFinal) isConsumerFinal = true;
+      if (ocr.items.length > 0) {
+        items = ocr.items;
+        notes.push(`OCR local leu ${items.length} item(ns) da foto do cupom.`);
+      }
+    }
+
     if (extractedKey.length === 44) {
       const cnpjRaw = extractedKey.slice(6, 20);
-      supplierCnpj = cnpjRaw.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
-      series = String(parseInt(extractedKey.slice(22, 25), 10) || 1);
-      invoiceNum = String(parseInt(extractedKey.slice(25, 34), 10) || "");
-      const yy = extractedKey.slice(2, 4);
-      const mm = extractedKey.slice(4, 6);
-      issueDate = `20${yy}-${mm}-01`;
+      if (!supplierCnpj) {
+        supplierCnpj = cnpjRaw.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+      }
+      if (!series || series === "1") series = String(parseInt(extractedKey.slice(22, 25), 10) || 1);
+      if (!invoiceNum) invoiceNum = String(parseInt(extractedKey.slice(25, 34), 10) || "");
+      if (!input.ocrText) {
+        const yy = extractedKey.slice(2, 4);
+        const mm = extractedKey.slice(4, 6);
+        issueDate = `20${yy}-${mm}-01`;
+      }
 
-      if (company) {
+      if (company && !supplierName) {
         const sup = await prisma.supplier.findFirst({
           where: {
             companyId: company.id,
@@ -1456,6 +1527,9 @@ export async function parseReceiptCouponAction(input: {
           select: { name: true, tradeName: true },
         });
         if (sup) supplierName = sup.tradeName || sup.name;
+      }
+      if (!supplierName) {
+        supplierName = await lookupSupplierNameByCnpj(cnpjRaw);
       }
       notes.push(`Chave de 44 dígitos extraída (${extractedKey.slice(20, 22) === "65" ? "NFC-e Cupom" : "NF-e"}).`);
     }
@@ -1513,16 +1587,14 @@ export async function parseReceiptCouponAction(input: {
       }
     }
 
-    // Se veio imagem do cupom, usa Gemini Vision para extrair cabeçalho e itens
-    if (input.imageBase64) {
+    // Se veio imagem do cupom e ainda não temos itens (nem veio de OCR local), tenta Gemini Vision
+    if (input.imageBase64 && items.length === 0 && !input.ocrText) {
       const apiKey = process.env.GEMINI_API_KEY || "";
       if (!apiKey) {
         return {
           success: items.length > 0 || Boolean(extractedKey),
-          error: extractedKey
-            ? undefined
-            : "Chave GEMINI_API_KEY não configurada no servidor para leitura de foto por IA.",
-          message: notes.join(" ") || "Chave GEMINI_API_KEY não configurada no servidor.",
+          needsClientOcr: true,
+          message: notes.join(" ") || "Usando leitura OCR local na imagem...",
           data: { invoiceNum, series, accessKey: extractedKey, issueDate, supplierName, supplierCnpj, isConsumerFinal, items },
         };
       }

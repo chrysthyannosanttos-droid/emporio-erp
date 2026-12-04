@@ -239,6 +239,7 @@ export default function InvoicesPage() {
   const [keyLookupMsg, setKeyLookupMsg] = useState("");
   const [couponReading, setCouponReading] = useState(false);
   const [couponMsg, setCouponMsg] = useState("");
+  const [couponMsgIsError, setCouponMsgIsError] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [qrTextInput, setQrTextInput] = useState("");
   const [qrCameraActive, setQrCameraActive] = useState(false);
@@ -248,6 +249,7 @@ export default function InvoicesPage() {
 
   const applyParsedCouponResult = (res: any) => {
     if (!res?.success || !res?.data) {
+      setCouponMsgIsError(true);
       setCouponMsg(res?.error || "Não foi possível ler os dados do cupom.");
       return;
     }
@@ -267,18 +269,55 @@ export default function InvoicesPage() {
           unit: it.unit || "UN",
           quantity: Number(it.quantity || 1),
           unitCost: Number(it.unitCost || 0),
+          totalCost: Number((Number(it.quantity || 1) * Number(it.unitCost || 0)).toFixed(2)),
         }))
       );
     }
     const consumerNote = d.isConsumerFinal
       ? " (Cupom como Consumidor Final: entra normalmente no estoque e financeiro, sem crédito fiscal de NF-e)."
       : "";
+    setCouponMsgIsError(false);
     setCouponMsg((res.message || "Cupom lido!") + consumerNote);
+  };
+
+  const detectQrFromReceiptImage = async (img: HTMLImageElement): Promise<string> => {
+    try {
+      const direct = await decodeBarcodeFromImage(img);
+      if (direct) return direct;
+    } catch {}
+    try {
+      const { BrowserQRCodeReader } = await import("@zxing/library");
+      const reader = new BrowserQRCodeReader();
+      try {
+        const res = await reader.decodeFromImageElement(img);
+        if (res?.getText()) return res.getText().trim();
+      } catch {}
+      // Tenta recortar a metade inferior (onde fica o QR Code na maioria dos cupons NFC-e)
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (w > 0 && h > 0) {
+        const canvas = document.createElement("canvas");
+        const startY = Math.floor(h * 0.45);
+        canvas.width = w;
+        canvas.height = h - startY;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, startY, w, h - startY, 0, 0, w, h - startY);
+          const cropUrl = canvas.toDataURL("image/png");
+          try {
+            const resCrop = await reader.decodeFromImageUrl(cropUrl);
+            if (resCrop?.getText()) return resCrop.getText().trim();
+          } catch {}
+        }
+      }
+    } catch {}
+    return "";
   };
 
   const handleReadCouponPhoto = async (file: File) => {
     setCouponReading(true);
-    setCouponMsg("Lendo cupom (QR Code + Foto IA)...");
+    setCouponMsgIsError(false);
+    setCouponMsg("Lendo QR Code do cupom...");
     try {
       const base64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -295,15 +334,33 @@ export default function InvoicesPage() {
           img.onload = r;
           img.onerror = r;
         });
-        detectedQr = (await decodeBarcodeFromImage(img)) || "";
+        detectedQr = await detectQrFromReceiptImage(img);
       } catch {}
 
-      const res = await parseReceiptCouponAction({
+      let res: any = await parseReceiptCouponAction({
         imageBase64: base64,
         qrText: detectedQr || undefined,
       });
+
+      // Fallback gratuito via OCR local (Tesseract) quando não há GEMINI_API_KEY e o QR não trouxe os itens
+      if (res?.needsClientOcr) {
+        setCouponMsg("Lendo texto e itens do cupom (OCR local)...");
+        try {
+          const Tesseract = await import("tesseract.js");
+          const ocrResult = await Tesseract.recognize(base64, "por");
+          const ocrText = ocrResult?.data?.text || "";
+          if (ocrText.trim()) {
+            res = await parseReceiptCouponAction({
+              ocrText,
+              qrText: detectedQr || undefined,
+            });
+          }
+        } catch {}
+      }
+
       applyParsedCouponResult(res);
     } catch (err: any) {
+      setCouponMsgIsError(true);
       setCouponMsg(err?.message || "Erro ao processar foto do cupom.");
     } finally {
       setCouponReading(false);
@@ -1498,7 +1555,13 @@ export default function InvoicesPage() {
             </div>
 
             {couponMsg && (
-              <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
+              <p
+                className={`text-xs font-bold rounded-xl px-3.5 py-2.5 border ${
+                  couponMsgIsError
+                    ? "text-red-700 bg-red-50 border-red-200"
+                    : "text-emerald-700 bg-emerald-50 border-emerald-200"
+                }`}
+              >
                 {couponMsg}
               </p>
             )}
