@@ -30,7 +30,7 @@ import {
 import { getOrderById, getOrders } from "@/actions/order";
 import { getHotelTabsWorkspace, addItemsToRoomTab, closeRoomTabFutureSale } from "@/actions/hotelTabs";
 import { createSale } from "@/actions/sale";
-import { saveCashClosing } from "@/actions/cashClosing";
+import { saveCashClosing, openCashRegisterSessionAction } from "@/actions/cashClosing";
 import { useHotkeys, hotkeyLabels, PDVHotkeys, defaultHotkeys } from "@/hooks/useHotkeys";
 import { PdvSplashScreen } from "@/components/PdvSplashScreen";
 import { CybertechBrand } from "@/components/CybertechBrand";
@@ -922,7 +922,7 @@ function PDVContainer() {
     // Sincroniza catálogo offline em segundo plano para operação ultrarrápida
     syncOfflineCatalog();
 
-    // Obtém nome do operador autenticado na sessão web
+    // Obtém nome do operador autenticado na sessão web e garante abertura registrada no banco
     fetch("/api/auth/session-check")
       .then(res => res.json())
       .then(data => {
@@ -931,6 +931,12 @@ function PDVContainer() {
         }
       })
       .catch(() => {});
+
+    openCashRegisterSessionAction(200).then((regRes) => {
+      if (regRes?.success && regRes.openingTime) {
+        setSession(prev => prev ? { ...prev, openedAt: new Date(regRes.openingTime as string) } : null);
+      }
+    }).catch(() => {});
   }, []);
 
   // Cart

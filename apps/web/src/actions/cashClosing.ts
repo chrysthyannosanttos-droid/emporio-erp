@@ -105,6 +105,48 @@ export async function getCashClosings(): Promise<{ closings: CashClosingData[] }
   }
 }
 
+export async function openCashRegisterSessionAction(initialValue = 0) {
+  try {
+    const session = await getSession();
+    if (!session?.companyId || !session?.userId) {
+      return { success: false, registerId: null };
+    }
+
+    const existingOpen = await prisma.cashRegister.findFirst({
+      where: { companyId: session.companyId, status: "OPEN" },
+      orderBy: { openingTime: "desc" },
+    });
+
+    if (existingOpen) {
+      return {
+        success: true,
+        registerId: existingOpen.id,
+        openingTime: existingOpen.openingTime.toISOString(),
+      };
+    }
+
+    const created = await prisma.cashRegister.create({
+      data: {
+        companyId: session.companyId,
+        operatorId: session.userId,
+        initialValue,
+        status: "OPEN",
+        openingTime: new Date(),
+      },
+    });
+
+    revalidatePath("/");
+    return {
+      success: true,
+      registerId: created.id,
+      openingTime: created.openingTime.toISOString(),
+    };
+  } catch (error: any) {
+    console.error("Erro ao registrar abertura de caixa:", error);
+    return { success: false, registerId: null };
+  }
+}
+
 export async function saveCashClosing(data: CashClosingData) {
   try {
     const session = await getSession();
@@ -122,6 +164,25 @@ export async function saveCashClosing(data: CashClosingData) {
     // Insert at beginning
     globalForClosings._cashClosingsStore.unshift(newClosing);
 
+    if (session?.companyId) {
+      const openReg = await prisma.cashRegister.findFirst({
+        where: { companyId: session.companyId, status: "OPEN" },
+        orderBy: { openingTime: "desc" },
+      });
+      if (openReg) {
+        await prisma.cashRegister.update({
+          where: { id: openReg.id },
+          data: {
+            status: "CLOSED",
+            closingTime: new Date(),
+            finalValue: data.totalCounted,
+            expectedValue: data.totalExpected,
+          },
+        });
+      }
+    }
+
+    revalidatePath("/");
     revalidatePath("/finance/cash-closings");
     return { success: true, closing: newClosing };
   } catch (error: any) {

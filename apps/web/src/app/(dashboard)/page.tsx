@@ -68,7 +68,7 @@ export default async function Dashboard() {
       {salesResultMode === "CASH_SESSION" && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-xl px-4 py-2.5 text-xs font-bold">
           <span>
-            Apuração por Caixa Aberto (Turno Noturno) {sessionLabel ? `· ${sessionLabel}` : "· Nenhum caixa registrado"}
+            Apuração por Caixa Aberto (Turno Noturno) {sessionLabel ? `· ${sessionLabel}` : "· Aguardando abertura de caixa no PDV (exibindo vendas de hoje)"}
           </span>
           <a href="/settings" className="text-indigo-700 underline hover:text-indigo-900 font-black">
             Alterar em Configurações
