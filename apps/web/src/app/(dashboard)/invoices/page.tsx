@@ -6,7 +6,7 @@ import {
   Package, Search, ChevronRight, GitMerge, Loader2, RefreshCw,
   Receipt, Calendar, Truck, Hash, ArrowRight, ArrowLeft, RotateCcw, Plus, ClipboardCheck,
   Radio, Eye, Download, ShieldCheck, Sparkles, Building2, Printer,
-  FileX, Ban, HelpCircle, Check, MessageSquare, Sliders, Archive, Lock
+  FileX, Ban, HelpCircle, Check, MessageSquare, Sliders, Archive, Lock, Camera, QrCode
 } from "lucide-react";
 import { getCois, type CoiDTO } from "@/actions/coi";
 import {
@@ -18,10 +18,12 @@ import {
   getRadarInvoices,
   syncRadarWithSefazAction,
   lookupNFeByAccessKeyAction,
+  parseReceiptCouponAction,
   manifestDFe,
   type RadarInvoice,
   type ManifestType
 } from "@/actions/invoices";
+import { loadZXingScript, decodeBarcodeFromImage } from "@/lib/barcode-scanner";
 import { searchProducts } from "@/actions/product";
 
 // ─── NF-e XML Parser (runs in browser) ───────────────────────────────────────
@@ -235,6 +237,146 @@ export default function InvoicesPage() {
   const [manualAccessKey, setManualAccessKey] = useState("");
   const [lookingUpKey, setLookingUpKey] = useState(false);
   const [keyLookupMsg, setKeyLookupMsg] = useState("");
+  const [couponReading, setCouponReading] = useState(false);
+  const [couponMsg, setCouponMsg] = useState("");
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [qrTextInput, setQrTextInput] = useState("");
+  const [qrCameraActive, setQrCameraActive] = useState(false);
+  const qrVideoRef = useRef<HTMLVideoElement | null>(null);
+  const qrStreamRef = useRef<MediaStream | null>(null);
+  const couponPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const applyParsedCouponResult = (res: any) => {
+    if (!res?.success || !res?.data) {
+      setCouponMsg(res?.error || "Não foi possível ler os dados do cupom.");
+      return;
+    }
+    const d = res.data;
+    if (d.invoiceNum) setManualInvNum(d.invoiceNum);
+    if (d.series) setManualSeries(d.series);
+    if (d.accessKey) setManualAccessKey(d.accessKey);
+    if (d.issueDate) setManualIssueDate(d.issueDate);
+    if (d.supplierName) setManualSupplierName(d.supplierName);
+    if (d.supplierCnpj) setManualSupplierDoc(d.supplierCnpj);
+    if (Array.isArray(d.items) && d.items.length > 0) {
+      setManualItems(
+        d.items.map((it: any, idx: number) => ({
+          id: `cup_${Date.now()}_${idx}`,
+          name: it.name,
+          barcode: it.barcode || null,
+          unit: it.unit || "UN",
+          quantity: Number(it.quantity || 1),
+          unitCost: Number(it.unitCost || 0),
+        }))
+      );
+    }
+    const consumerNote = d.isConsumerFinal
+      ? " (Cupom como Consumidor Final: entra normalmente no estoque e financeiro, sem crédito fiscal de NF-e)."
+      : "";
+    setCouponMsg((res.message || "Cupom lido!") + consumerNote);
+  };
+
+  const handleReadCouponPhoto = async (file: File) => {
+    setCouponReading(true);
+    setCouponMsg("Lendo cupom (QR Code + Foto IA)...");
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Erro ao ler arquivo"));
+        reader.readAsDataURL(file);
+      });
+
+      let detectedQr = "";
+      try {
+        const img = new Image();
+        img.src = base64;
+        await new Promise((r) => {
+          img.onload = r;
+          img.onerror = r;
+        });
+        detectedQr = (await decodeBarcodeFromImage(img)) || "";
+      } catch {}
+
+      const res = await parseReceiptCouponAction({
+        imageBase64: base64,
+        qrText: detectedQr || undefined,
+      });
+      applyParsedCouponResult(res);
+    } catch (err: any) {
+      setCouponMsg(err?.message || "Erro ao processar foto do cupom.");
+    } finally {
+      setCouponReading(false);
+    }
+  };
+
+  const stopQrCamera = () => {
+    if (qrStreamRef.current) {
+      qrStreamRef.current.getTracks().forEach((t) => t.stop());
+      qrStreamRef.current = null;
+    }
+    setQrCameraActive(false);
+  };
+
+  const handleProcessQrText = async (rawQr: string) => {
+    if (!rawQr.trim()) return;
+    stopQrCamera();
+    setIsQrModalOpen(false);
+    setCouponReading(true);
+    setCouponMsg("Consultando QR Code / Chave do cupom...");
+    try {
+      const res = await parseReceiptCouponAction({ qrText: rawQr.trim() });
+      applyParsedCouponResult(res);
+    } finally {
+      setCouponReading(false);
+    }
+  };
+
+  const startQrCamera = async () => {
+    setQrCameraActive(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      qrStreamRef.current = stream;
+      if (qrVideoRef.current) {
+        qrVideoRef.current.srcObject = stream;
+        await qrVideoRef.current.play();
+      }
+      const ZXing = await loadZXingScript();
+      const canvas = document.createElement("canvas");
+      const loop = async () => {
+        if (!qrStreamRef.current || !qrVideoRef.current) return;
+        const v = qrVideoRef.current;
+        if (v.readyState >= 2 && v.videoWidth > 0) {
+          canvas.width = v.videoWidth;
+          canvas.height = v.videoHeight;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+            const img = new Image();
+            img.src = canvas.toDataURL("image/jpeg", 0.8);
+            await new Promise((r) => (img.onload = r));
+            const code = await decodeBarcodeFromImage(img);
+            if (code) {
+              setQrTextInput(code);
+              void handleProcessQrText(code);
+              return;
+            }
+          }
+        }
+        if (qrStreamRef.current) {
+          setTimeout(loop, 450);
+        }
+      };
+      if (ZXing || "BarcodeDetector" in window) {
+        setTimeout(loop, 400);
+      }
+    } catch {
+      setQrCameraActive(false);
+      setCouponMsg("Não foi possível acessar a câmera. Cole o link do QR Code ou envie a foto do cupom.");
+    }
+  };
 
   const handleLookupByAccessKey = async (rawKey: string) => {
     const clean = rawKey.replace(/\D/g, "").slice(0, 44);
@@ -1302,6 +1444,119 @@ export default function InvoicesPage() {
                 </button>
               </div>
             </div>
+
+            {/* Leitura Rápida de Cupom Fiscal (Foto IA / QR Code / Consumidor Final) */}
+            <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                  <Sparkles size={14} className="text-indigo-600" />
+                  Compra por Cupom Fiscal (NFC-e / Papel / Consumidor Final)
+                </div>
+                <p className="text-[11px] text-indigo-800">
+                  Mesmo em cupom como <strong>Consumidor Final</strong>, você pode dar entrada normal no estoque e financeiro lendo por Foto, QR Code ou Chave de 44 dígitos.
+                </p>
+                {couponMsg && (
+                  <p className="text-[11px] font-bold text-emerald-700 pt-1">{couponMsg}</p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <input
+                  ref={couponPhotoInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleReadCouponPhoto(f);
+                    e.currentTarget.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={couponReading}
+                  onClick={() => couponPhotoInputRef.current?.click()}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-xs"
+                >
+                  {couponReading ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
+                  Ler Cupom por Foto / IA
+                </button>
+                <button
+                  type="button"
+                  disabled={couponReading}
+                  onClick={() => {
+                    setQrTextInput("");
+                    setIsQrModalOpen(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <QrCode size={14} />
+                  Ler QR Code / Link
+                </button>
+              </div>
+            </div>
+
+            {isQrModalOpen && (
+              <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+                <div className="bg-white rounded-2xl border border-gray-200 max-w-md w-full p-5 space-y-4 shadow-2xl">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-black text-gray-900 flex items-center gap-2">
+                      <QrCode size={16} className="text-indigo-600" /> Ler QR Code do Cupom (NFC-e)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopQrCamera();
+                        setIsQrModalOpen(false);
+                      }}
+                      className="text-gray-400 hover:text-gray-700 cursor-pointer"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                  {qrCameraActive ? (
+                    <div className="space-y-2">
+                      <video ref={qrVideoRef} className="w-full rounded-xl bg-black max-h-64 object-cover" muted playsInline />
+                      <button
+                        type="button"
+                        onClick={stopQrCamera}
+                        className="w-full py-2 rounded-xl bg-gray-100 text-xs font-bold text-gray-700 cursor-pointer"
+                      >
+                        Parar Câmera
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void startQrCamera()}
+                      className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Camera size={15} /> Abrir Câmera para Ler QR Code
+                    </button>
+                  )}
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] font-black text-gray-500 uppercase">
+                      Ou cole o Link do QR Code / Chave de 44 dígitos
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={qrTextInput}
+                      onChange={(e) => setQrTextInput(e.target.value)}
+                      placeholder="https://nfce.sefaz.al.gov.br/...?p=2726... ou 44 dígitos"
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={!qrTextInput.trim()}
+                      onClick={() => void handleProcessQrText(qrTextInput)}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-black cursor-pointer"
+                    >
+                      Extrair Dados do Cupom
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <div>

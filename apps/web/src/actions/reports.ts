@@ -2117,7 +2117,10 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
         .catch(() => []),
       prisma.sale.findMany({
         where: { companyId: company.id, status: "COMPLETED" },
-        include: { items: { select: { quantity: true, product: { select: { cost: true } } } } },
+        include: {
+          items: { select: { quantity: true, product: { select: { cost: true } } } },
+          payments: { select: { paymentMethod: true, amount: true } },
+        },
       }),
       prisma.transaction.findMany({
         where: { companyId: company.id },
@@ -2173,6 +2176,12 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
         cmvCost: number;
         salesCount: number;
         salesTotal: number;
+        purchasesByOriginMap: Map<string, { count: number; total: number }>;
+        costsByCategoryMap: Map<string, { count: number; total: number }>;
+        salesBySourceMap: Map<string, { count: number; total: number }>;
+        purchaseItems: Array<{ date: string; invoiceNum: string; supplierName: string; origin: string; amount: number }>;
+        costItems: Array<{ date: string; category: string; description: string; method: string; amount: number }>;
+        saleItems: Array<{ date: string; code: string; source: string; payment: string; amount: number }>;
       }
     >();
 
@@ -2186,8 +2195,23 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
         cmvCost: 0,
         salesCount: 0,
         salesTotal: 0,
+        purchasesByOriginMap: new Map(),
+        costsByCategoryMap: new Map(),
+        salesBySourceMap: new Map(),
+        purchaseItems: [],
+        costItems: [],
+        saleItems: [],
       });
     }
+
+    const addGroup = (m: Map<string, { count: number; total: number }>, key: string, val: number, countInc = 1) => {
+      const cur = m.get(key) || { count: 0, total: 0 };
+      cur.count += countInc;
+      cur.total += val;
+      m.set(key, cur);
+    };
+
+    const RADAR_CUTOFF_MS = new Date("2026-11-08T00:00:00-03:00").getTime();
 
     for (const e of allStockEntries) {
       if (isBalanceOrAdjustmentEntry(e.invoiceNum, e.supplierId)) continue;
@@ -2196,8 +2220,18 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
       const mKey = monthKeyBr(dt);
       const row = monthMap.get(mKey);
       if (row) {
+        const amt = Number(e.totalAmount || 0);
+        const origin = dt.getTime() < RADAR_CUTOFF_MS ? "Saipos (Estoque)" : "Lançada no Estoque";
         row.purchasesCount += 1;
-        row.purchasesTotal += Number(e.totalAmount || 0);
+        row.purchasesTotal += amt;
+        addGroup(row.purchasesByOriginMap, origin, amt);
+        row.purchaseItems.push({
+          date: dt.toISOString(),
+          invoiceNum: e.invoiceNum || "S/N",
+          supplierName: e.supplier?.name || "Fornecedor não informado",
+          origin,
+          amount: Number(amt.toFixed(2)),
+        });
       }
     }
 
@@ -2212,7 +2246,7 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
         if (String(inv.supplierName || "").includes("(TESTE)")) continue;
 
         const dt = new Date(inv.issueDate || r.issueDate);
-        if (isNaN(dt.getTime())) continue;
+        if (isNaN(dt.getTime()) || dt < startDt || dt > endDt) continue;
         const amount = Number(inv.totalAmount || 0);
         if (
           matchesExistingStockEntry(
@@ -2231,8 +2265,17 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
         const mKey = monthKeyBr(dt);
         const row = monthMap.get(mKey);
         if (row) {
+          const origin = dt.getTime() < RADAR_CUTOFF_MS || inv.isLegacySaipos ? "Saipos (XML)" : "Radar XML";
           row.purchasesCount += 1;
           row.purchasesTotal += amount;
+          addGroup(row.purchasesByOriginMap, origin, amount);
+          row.purchaseItems.push({
+            date: dt.toISOString(),
+            invoiceNum: invNumRaw,
+            supplierName: inv.supplierName || "Fornecedor Radar XML",
+            origin,
+            amount: Number(amount.toFixed(2)),
+          });
         }
       } catch {}
     }
@@ -2243,8 +2286,18 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
       const mKey = monthKeyBr(dt);
       const row = monthMap.get(mKey);
       if (row) {
+        const total = Number(s.total || 0);
+        const payLabel = (s.payments || []).map((p) => p.paymentMethod).join("+") || "PDV";
         row.salesCount += 1;
-        row.salesTotal += Number(s.total || 0);
+        row.salesTotal += total;
+        addGroup(row.salesBySourceMap, `PDV Cybertech (${payLabel})`, total);
+        row.saleItems.push({
+          date: dt.toISOString(),
+          code: s.id.slice(0, 8),
+          source: "PDV Cybertech",
+          payment: payLabel,
+          amount: Number(total.toFixed(2)),
+        });
         for (const it of s.items || []) {
           row.cmvCost += Number(it.quantity || 0) * Number(it.product?.cost || 0);
         }
@@ -2260,6 +2313,14 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
           if (row) {
             row.salesCount += sh.count;
             row.salesTotal += sh.total;
+            addGroup(row.salesBySourceMap, "Sistema Saipos (Legado)", sh.total, sh.count);
+            row.saleItems.push({
+              date: smStart.toISOString(),
+              code: `SAIPOS-${sh.monthKey}`,
+              source: `Saipos Consolidado (${sh.count} vendas)`,
+              payment: "Consolidado",
+              amount: sh.total,
+            });
           }
         }
       }
@@ -2272,7 +2333,17 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
       const mKey = monthKeyBr(dt);
       const row = monthMap.get(mKey);
       if (row) {
-        row.operatingCosts += Math.abs(Number(t.amount || 0));
+        const amt = Math.abs(Number(t.amount || 0));
+        const cat = t.category || "Sem Categoria";
+        row.operatingCosts += amt;
+        addGroup(row.costsByCategoryMap, cat, amt);
+        row.costItems.push({
+          date: dt.toISOString(),
+          category: cat,
+          description: (t.description || cat).replace(/^\[SAIPOS-HIST\]\s*/i, ""),
+          method: t.paymentMethod || "Outros",
+          amount: Number(amt.toFixed(2)),
+        });
       }
     }
 
@@ -2289,21 +2360,39 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
     currentStockCost = Number(currentStockCost.toFixed(2));
     currentStockSale = Number(currentStockSale.toFixed(2));
 
+    const mapToArr = (m: Map<string, { count: number; total: number }>) =>
+      Array.from(m.entries())
+        .map(([name, v]) => ({ name, count: v.count, total: Number(v.total.toFixed(2)) }))
+        .sort((a, b) => b.total - a.total);
+
     const rows = Array.from(monthMap.values()).map((r) => {
       const purchases = Number(r.purchasesTotal.toFixed(2));
       const costs = Number(r.operatingCosts.toFixed(2));
       const salesVal = Number(r.salesTotal.toFixed(2));
       const netBalance = Number((purchases + costs - salesVal).toFixed(2));
       return {
-        ...r,
+        monthKey: r.monthKey,
+        label: r.label,
+        purchasesCount: r.purchasesCount,
         purchasesTotal: purchases,
         operatingCosts: costs,
         cmvCost: Number(r.cmvCost.toFixed(2)),
+        salesCount: r.salesCount,
         salesTotal: salesVal,
         netBalance,
         hasPurchases: purchases > 0,
         hasCosts: costs > 0,
         hasSales: salesVal > 0,
+        level2: {
+          purchasesByOrigin: mapToArr(r.purchasesByOriginMap),
+          costsByCategory: mapToArr(r.costsByCategoryMap),
+          salesBySource: mapToArr(r.salesBySourceMap),
+        },
+        level3: {
+          purchaseItems: r.purchaseItems.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+          costItems: r.costItems.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+          saleItems: r.saleItems.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+        },
       };
     });
 

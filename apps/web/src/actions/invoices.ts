@@ -1355,3 +1355,219 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
   }
 }
 
+/**
+ * Lê cupom fiscal (NFC-e / SAT / Consumidor Final) a partir de:
+ * - QR Code (texto/URL da SEFAZ)
+ * - Foto/Imagem do cupom via IA (Gemini Vision)
+ * - Chave de acesso de 44 dígitos
+ */
+export async function parseReceiptCouponAction(input: {
+  imageBase64?: string;
+  qrText?: string;
+  accessKey?: string;
+}) {
+  try {
+    const company = await resolveActiveCompany();
+    const cleanText = String(input.qrText || input.accessKey || "").trim();
+    const keyMatch = cleanText.match(/\d{44}/);
+    const extractedKey = keyMatch ? keyMatch[0] : "";
+
+    let invoiceNum = "";
+    let series = "1";
+    let issueDate = new Date().toISOString().slice(0, 10);
+    let supplierCnpj = "";
+    let supplierName = "";
+    let isConsumerFinal = false;
+    let items: Array<{
+      name: string;
+      barcode?: string;
+      unit: string;
+      quantity: number;
+      unitCost: number;
+    }> = [];
+    const notes: string[] = [];
+
+    if (extractedKey.length === 44) {
+      const cnpjRaw = extractedKey.slice(6, 20);
+      supplierCnpj = cnpjRaw.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+      series = String(parseInt(extractedKey.slice(22, 25), 10) || 1);
+      invoiceNum = String(parseInt(extractedKey.slice(25, 34), 10) || "");
+      const yy = extractedKey.slice(2, 4);
+      const mm = extractedKey.slice(4, 6);
+      issueDate = `20${yy}-${mm}-01`;
+
+      if (company) {
+        const sup = await prisma.supplier.findFirst({
+          where: {
+            companyId: company.id,
+            OR: [{ document: cnpjRaw }, { document: supplierCnpj }],
+          },
+          select: { name: true, tradeName: true },
+        });
+        if (sup) supplierName = sup.tradeName || sup.name;
+      }
+      notes.push(`Chave de 44 dígitos extraída (${extractedKey.slice(20, 22) === "65" ? "NFC-e Cupom" : "NF-e"}).`);
+    }
+
+    // Se veio URL pública de QR Code NFC-e, tenta consultar dados públicos da SEFAZ
+    if (cleanText.startsWith("http")) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        const resp = await fetch(cleanText, {
+          signal: controller.signal,
+          headers: { "User-Agent": "Mozilla/5.0" },
+        });
+        clearTimeout(timer);
+        if (resp.ok) {
+          const html = await resp.text();
+          const hasCaptcha = /captcha|turnstile|recaptcha|não sou um robô/i.test(html);
+          if (!hasCaptcha) {
+            const plain = html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ");
+            const nomeMatch = plain.match(/class="txtTopo"[^>]*>([^<]+)</i) || plain.match(/<div[^>]*id="u20"[^>]*>([^<]+)</i);
+            if (nomeMatch && nomeMatch[1].trim()) {
+              supplierName = nomeMatch[1].trim();
+            }
+            if (/consumidor\s+final|consumidor\s+não\s+identificado/i.test(plain)) {
+              isConsumerFinal = true;
+            }
+            // Extrai linhas de itens padrão SVRS / Portal NFC-e
+            const itemBlocks = [...plain.matchAll(/<tr[^>]*id="Item[^"]*"[^>]*>([\s\S]*?)<\/tr>/gi)];
+            for (const blk of itemBlocks) {
+              const rowHtml = blk[1];
+              const nameM = rowHtml.match(/class="txtTit"[^>]*>([^<]+)</i);
+              const qtyM = rowHtml.match(/Qtde\.?:?\s*<\/strong>\s*([\d.,]+)/i) || rowHtml.match(/Qtde\.?:?\s*([\d.,]+)/i);
+              const unM = rowHtml.match(/UN:?\s*<\/strong>\s*([A-Za-z0-9]+)/i) || rowHtml.match(/UN:?\s*([A-Za-z0-9]+)/i);
+              const vlUnitM = rowHtml.match(/Vl\.?\s*Unit\.?:?\s*<\/strong>\s*([\d.,]+)/i) || rowHtml.match(/Vl\.?\s*Unit\.?:?\s*([\d.,]+)/i);
+              if (nameM) {
+                const q = parseFloat((qtyM?.[1] || "1").replace(/\./g, "").replace(",", ".")) || 1;
+                const uCost = parseFloat((vlUnitM?.[1] || "0").replace(/\./g, "").replace(",", ".")) || 0;
+                items.push({
+                  name: nameM[1].trim(),
+                  unit: (unM?.[1] || "UN").toUpperCase().slice(0, 6),
+                  quantity: q,
+                  unitCost: uCost,
+                });
+              }
+            }
+            if (items.length > 0) {
+              notes.push(`Portal da SEFAZ retornou ${items.length} item(ns) do cupom automaticamente.`);
+            }
+          } else {
+            notes.push("Portal da SEFAZ exigiu verificação anti-robô; use 'Ler Cupom por Foto / IA' ou preencha os itens manualmente.");
+          }
+        }
+      } catch {
+        notes.push("Não foi possível consultar a URL pública do QR Code; dados da chave foram preenchidos.");
+      }
+    }
+
+    // Se veio imagem do cupom, usa Gemini Vision para extrair cabeçalho e itens
+    if (input.imageBase64) {
+      const apiKey = process.env.GEMINI_API_KEY || "";
+      if (!apiKey) {
+        return {
+          success: items.length > 0 || Boolean(extractedKey),
+          error: extractedKey
+            ? undefined
+            : "Chave GEMINI_API_KEY não configurada no servidor para leitura de foto por IA.",
+          message: notes.join(" ") || "Chave GEMINI_API_KEY não configurada no servidor.",
+          data: { invoiceNum, series, accessKey: extractedKey, issueDate, supplierName, supplierCnpj, isConsumerFinal, items },
+        };
+      }
+
+      let pureBase64 = input.imageBase64;
+      let mimeType = "image/jpeg";
+      if (input.imageBase64.includes(",")) {
+        const parts = input.imageBase64.split(",");
+        pureBase64 = parts[1];
+        const m = parts[0].match(/:(.*?);/);
+        if (m) mimeType = m[1];
+      }
+
+      const prompt = `Você é um especialista fiscal e de estoque brasileiro. Analise a foto deste cupom fiscal / NFC-e / nota de compra e extraia em JSON estrito:
+{
+  "invoiceNum": "número do cupom/nota ou string vazia",
+  "series": "série ou 1",
+  "accessKey": "44 dígitos da chave de acesso sem espaços se visível, senão string vazia",
+  "issueDate": "YYYY-MM-DD se visível, senão string vazia",
+  "supplierName": "nome/razão social da loja emitente",
+  "supplierCnpj": "CNPJ formatado da loja emitente se visível",
+  "isConsumerFinal": true ou false (true se estiver como Consumidor Final / não identificado),
+  "items": [
+    { "name": "descrição do produto", "quantity": 1, "unit": "UN", "unitCost": 10.50 }
+  ]
+}
+Regras: unitCost deve ser o valor unitário numérico em reais. Retorne APENAS JSON válido.`;
+
+      const aiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: pureBase64 } },
+                ],
+              },
+            ],
+            generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+          }),
+        }
+      );
+
+      if (aiRes.ok) {
+        const aiJson = await aiRes.json();
+        const rawText = aiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+        try {
+          const parsed = JSON.parse(rawText.replace(/```json|```/g, "").trim());
+          if (!invoiceNum && parsed.invoiceNum) invoiceNum = String(parsed.invoiceNum).trim();
+          if (parsed.series) series = String(parsed.series).trim();
+          if (parsed.issueDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.issueDate)) issueDate = parsed.issueDate;
+          if (!supplierName && parsed.supplierName) supplierName = String(parsed.supplierName).trim();
+          if (!supplierCnpj && parsed.supplierCnpj) supplierCnpj = String(parsed.supplierCnpj).trim();
+          if (typeof parsed.isConsumerFinal === "boolean") isConsumerFinal = parsed.isConsumerFinal;
+          const aiKey = String(parsed.accessKey || "").replace(/\D/g, "");
+          if (!extractedKey && aiKey.length === 44) {
+            notes.push("Chave de 44 dígitos identificada na foto.");
+          }
+          if (Array.isArray(parsed.items) && parsed.items.length > 0 && items.length === 0) {
+            items = parsed.items
+              .filter((it: any) => it?.name)
+              .map((it: any) => ({
+                name: String(it.name).trim(),
+                unit: String(it.unit || "UN").toUpperCase().slice(0, 6),
+                quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+                unitCost: Number(it.unitCost) >= 0 ? Number(it.unitCost) : 0,
+              }));
+            notes.push(`IA extraiu ${items.length} item(ns) da foto do cupom.`);
+          }
+        } catch {}
+      }
+    }
+
+    return {
+      success: true,
+      message: notes.join(" ") || "Dados do cupom processados.",
+      data: {
+        invoiceNum,
+        series,
+        accessKey: extractedKey,
+        issueDate,
+        supplierName,
+        supplierCnpj,
+        isConsumerFinal,
+        items,
+      },
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || "Erro ao ler cupom.",
+    };
+  }
+}
+

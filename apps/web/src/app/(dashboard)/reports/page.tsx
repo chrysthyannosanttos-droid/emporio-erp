@@ -139,6 +139,7 @@ export default function ReportsPage() {
   const [aprNovStart, setAprNovStart] = useState<string>("2026-04-01");
   const [aprNovEnd, setAprNovEnd] = useState<string>("2026-11-30");
   const [loadingAprNov, setLoadingAprNov] = useState<boolean>(false);
+  const [aprNovDetailLevel, setAprNovDetailLevel] = useState<1 | 2 | 3>(2);
 
   const loadAprNovSummary = async (sDate = aprNovStart, eDate = aprNovEnd) => {
     setLoadingAprNov(true);
@@ -726,7 +727,13 @@ export default function ReportsPage() {
         };
       case "fechamento-abril-novembro":
         return {
-          title: "18. Fechamento Mensal (Compras + Custos - Vendas)",
+          title: `18. Fechamento Mensal (Nível ${aprNovDetailLevel}: ${
+            aprNovDetailLevel === 1
+              ? "Resumido"
+              : aprNovDetailLevel === 2
+              ? "Categorias & Origens"
+              : "Analítico Detalhado"
+          })`,
           period: formatRangeBr(aprNovStart, aprNovEnd),
         };
       default:
@@ -4335,6 +4342,26 @@ export default function ReportsPage() {
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <div className="flex items-center gap-1 bg-white/15 p-1 rounded-xl text-xs">
+                {([
+                  { lvl: 1 as const, label: "Nível 1: Resumido" },
+                  { lvl: 2 as const, label: "Nível 2: Categorias" },
+                  { lvl: 3 as const, label: "Nível 3: Detalhado" },
+                ]).map((b) => (
+                  <button
+                    key={b.lvl}
+                    type="button"
+                    onClick={() => setAprNovDetailLevel(b.lvl)}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                      aprNovDetailLevel === b.lvl
+                        ? "bg-white text-emerald-900 shadow-xs"
+                        : "text-emerald-100 hover:bg-white/15"
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
               <div className="flex items-center gap-1.5 bg-white/15 px-2.5 py-1.5 rounded-xl text-xs">
                 <span className="font-bold text-emerald-100">De:</span>
                 <input
@@ -4432,7 +4459,8 @@ export default function ReportsPage() {
                         ? "Compras e Vendas OK • Sem despesas lançadas"
                         : "Completo";
                   return (
-                    <tr key={r.monthKey} className="hover:bg-gray-50">
+                    <React.Fragment key={r.monthKey}>
+                    <tr className="hover:bg-gray-50">
                       <td className="px-3 py-2.5 font-black text-gray-900">{r.label}</td>
                       <td className="px-3 py-2.5 text-right font-mono text-indigo-700 font-bold">
                         R$ {fmt(r.purchasesTotal)} <span className="text-[10px] text-gray-400">({r.purchasesCount})</span>
@@ -4451,6 +4479,116 @@ export default function ReportsPage() {
                       </td>
                       <td className="px-3 py-2.5 text-[11px] text-gray-600">{missingNotes}</td>
                     </tr>
+                    {aprNovDetailLevel >= 2 && (
+                      <tr className="bg-slate-50/70">
+                        <td colSpan={7} className="px-4 py-3 border-b border-gray-200">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
+                            <div className="bg-white rounded-lg border border-indigo-100 p-2.5">
+                              <div className="font-black text-indigo-800 uppercase text-[10px] mb-1">
+                                Nível 2 • Compras por Origem ({r.label})
+                              </div>
+                              {(r.level2?.purchasesByOrigin || []).length === 0 ? (
+                                <div className="text-gray-400">Sem notas no mês</div>
+                              ) : (
+                                (r.level2?.purchasesByOrigin || []).map((o: any) => (
+                                  <div key={o.name} className="flex justify-between py-0.5 border-b border-gray-50 last:border-0">
+                                    <span>{o.name} ({o.count})</span>
+                                    <span className="font-mono font-bold">R$ {fmt(o.total)}</span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                            <div className="bg-white rounded-lg border border-amber-100 p-2.5">
+                              <div className="font-black text-amber-800 uppercase text-[10px] mb-1">
+                                Nível 2 • Custos por Categoria ({r.label})
+                              </div>
+                              {(r.level2?.costsByCategory || []).length === 0 ? (
+                                <div className="text-gray-400">Sem despesas no mês</div>
+                              ) : (
+                                (r.level2?.costsByCategory || []).map((c: any) => (
+                                  <div key={c.name} className="flex justify-between py-0.5 border-b border-gray-50 last:border-0">
+                                    <span className="truncate pr-2">{c.name} ({c.count})</span>
+                                    <span className="font-mono font-bold shrink-0">R$ {fmt(c.total)}</span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                            <div className="bg-white rounded-lg border border-emerald-100 p-2.5">
+                              <div className="font-black text-emerald-800 uppercase text-[10px] mb-1">
+                                Nível 2 • Vendas por Canal/Pagto ({r.label})
+                              </div>
+                              {(r.level2?.salesBySource || []).length === 0 ? (
+                                <div className="text-gray-400">Sem vendas no mês</div>
+                              ) : (
+                                (r.level2?.salesBySource || []).map((s: any) => (
+                                  <div key={s.name} className="flex justify-between py-0.5 border-b border-gray-50 last:border-0">
+                                    <span className="truncate pr-2">{s.name} ({s.count})</span>
+                                    <span className="font-mono font-bold shrink-0">R$ {fmt(s.total)}</span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+
+                          {aprNovDetailLevel === 3 && (
+                            <div className="mt-3 space-y-2 text-[11px]">
+                              {(r.level3?.purchaseItems || []).length > 0 && (
+                                <div className="bg-white rounded-lg border border-indigo-200 p-2.5">
+                                  <div className="font-black text-indigo-900 uppercase text-[10px] mb-1">
+                                    Nível 3 • Notas de Compra Detalhadas ({r.level3.purchaseItems.length})
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
+                                    {r.level3.purchaseItems.map((it: any, idx: number) => (
+                                      <div key={idx} className="flex justify-between border-b border-gray-50 py-0.5">
+                                        <span className="truncate pr-2">
+                                          {new Date(it.date).toLocaleDateString("pt-BR")} • NF {it.invoiceNum} • {it.supplierName}
+                                        </span>
+                                        <span className="font-mono font-bold text-indigo-700 shrink-0">R$ {fmt(it.amount)}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {(r.level3?.costItems || []).length > 0 && (
+                                <div className="bg-white rounded-lg border border-amber-200 p-2.5">
+                                  <div className="font-black text-amber-900 uppercase text-[10px] mb-1">
+                                    Nível 3 • Lançamentos de Custos / Despesas ({r.level3.costItems.length})
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
+                                    {r.level3.costItems.map((it: any, idx: number) => (
+                                      <div key={idx} className="flex justify-between border-b border-gray-50 py-0.5">
+                                        <span className="truncate pr-2">
+                                          {new Date(it.date).toLocaleDateString("pt-BR")} • [{it.category}] {it.description}
+                                        </span>
+                                        <span className="font-mono font-bold text-amber-700 shrink-0">R$ {fmt(it.amount)}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {(r.level3?.saleItems || []).length > 0 && (
+                                <div className="bg-white rounded-lg border border-emerald-200 p-2.5">
+                                  <div className="font-black text-emerald-900 uppercase text-[10px] mb-1">
+                                    Nível 3 • Vendas Detalhadas ({r.level3.saleItems.length})
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
+                                    {r.level3.saleItems.map((it: any, idx: number) => (
+                                      <div key={idx} className="flex justify-between border-b border-gray-50 py-0.5">
+                                        <span className="truncate pr-2">
+                                          {new Date(it.date).toLocaleDateString("pt-BR")} • {it.source} ({it.payment})
+                                        </span>
+                                        <span className="font-mono font-bold text-emerald-700 shrink-0">R$ {fmt(it.amount)}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
