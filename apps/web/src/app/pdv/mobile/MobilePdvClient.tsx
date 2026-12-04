@@ -14,6 +14,8 @@ import {
 } from "@/actions/mobilePdv";
 import { loadZXingScript } from "@/lib/barcode-scanner";
 import type { MobileProduct } from "@/actions/mobilePdv";
+import { getCompanyPaymentConfigAction } from "@/actions/company";
+import { DEFAULT_PDV_PAYMENT_CONFIG, PdvPaymentConfig } from "@/lib/pdvPaymentConfig";
 import {
   ReceiptData,
   buildReceiptText,
@@ -256,6 +258,13 @@ export function MobilePdvClient({ userName, companyName, canDiscountLimited, can
   const [scannerSupported, setScannerSupported] = useState(false);
 
   const [paymentMethod, setPaymentMethod] = useState("MONEY");
+  const [paymentCfg, setPaymentCfg] = useState<PdvPaymentConfig>(DEFAULT_PDV_PAYMENT_CONFIG);
+
+  useEffect(() => {
+    void getCompanyPaymentConfigAction().then((res) => {
+      if (res.success) setPaymentCfg(res.config);
+    });
+  }, []);
   const [discountText, setDiscountText] = useState("");
   const [cpf, setCpf] = useState("");
   const [customers, setCustomers] = useState<any[]>([]);
@@ -812,8 +821,9 @@ export function MobilePdvClient({ userName, companyName, canDiscountLimited, can
               <h3 className="font-bold text-slate-900 text-sm pt-1">Forma de pagamento</h3>
               <div className="grid grid-cols-2 gap-2">
                 {[
-                  ...PAYMENTS,
-                  ...(selectedCustomer?.customerType === "FUNCIONARIO"
+                  ...PAYMENTS.filter((p) => (paymentCfg.enabledMethods as any)[p.key] !== false),
+                  ...(selectedCustomer?.customerType === "FUNCIONARIO" &&
+                  paymentCfg.enabledMethods.CREDIT_STORE !== false
                     ? [{ key: "CREDIARIO", label: "Crediário", icon: Briefcase }]
                     : []),
                 ].map(({ key, label, icon: Icon }) => {

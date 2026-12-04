@@ -3,7 +3,13 @@
 import { useState, useEffect } from "react";
 import { CertificateCard } from "./_components/CertificateCard";
 import { getFiscalConfig, saveFiscalConfig, testSefazConnectionAction } from "@/actions/fiscalConfig";
-import { getTenantCompanyInfo, updateTenantCompanyInfo } from "@/actions/company";
+import {
+  getTenantCompanyInfo,
+  updateTenantCompanyInfo,
+  listCompaniesForSettingsAction,
+  getCompanyPaymentConfigAction,
+  saveCompanyPaymentConfigAction,
+} from "@/actions/company";
 import { setupDemonstrativoAndCleanReal } from "@/actions/maintenance";
 import { TenantUsersManager } from "./TenantUsersManager";
 import { CustoOperacionalTab } from "./CustoOperacionalTab";
@@ -605,14 +611,67 @@ function PagamentosTab() {
   const [newAcq, setNewAcq] = useState("");
   const [newBrand, setNewBrand] = useState("");
   const [savedToast, setSavedToast] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadingCompany, setLoadingCompany] = useState(true);
+  const [companies, setCompanies] = useState<Array<{ id: string; name: string; document: string | null }>>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
+  const [activeCompanyId, setActiveCompanyId] = useState<string>("");
 
   useEffect(() => {
-    setCfg(loadPdvPaymentConfig());
+    let mounted = true;
+    (async () => {
+      setLoadingCompany(true);
+      const listRes = await listCompaniesForSettingsAction();
+      if (!mounted) return;
+      if (listRes.success && listRes.companies.length > 0) {
+        setCompanies(listRes.companies);
+        const initialId = listRes.activeCompanyId || listRes.companies[0].id;
+        setActiveCompanyId(listRes.activeCompanyId);
+        setSelectedCompanyId(initialId);
+        const cfgRes = await getCompanyPaymentConfigAction(initialId);
+        if (mounted && cfgRes.success) {
+          setCfg(cfgRes.config);
+        }
+      } else {
+        setCfg(loadPdvPaymentConfig());
+      }
+      if (mounted) setLoadingCompany(false);
+    })();
+    return () => {
+      mounted = false;
+    };
   }, []);
+
+  const handleSelectCompany = async (companyId: string) => {
+    setSelectedCompanyId(companyId);
+    setLoadingCompany(true);
+    const res = await getCompanyPaymentConfigAction(companyId);
+    if (res.success) {
+      setCfg(res.config);
+    }
+    setLoadingCompany(false);
+  };
 
   const updateCfg = (next: PdvPaymentConfig) => {
     setCfg(next);
-    savePdvPaymentConfig(next);
+    if (!selectedCompanyId || selectedCompanyId === activeCompanyId) {
+      savePdvPaymentConfig(next);
+    }
+  };
+
+  const handleSaveToDb = async () => {
+    setSaving(true);
+    const res = await saveCompanyPaymentConfigAction(cfg, selectedCompanyId || undefined);
+    if (res.success) {
+      if (!selectedCompanyId || selectedCompanyId === activeCompanyId) {
+        savePdvPaymentConfig(res.config);
+      }
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 3000);
+    } else {
+      alert(res.error || "Erro ao salvar formas de pagamento.");
+    }
+    setSaving(false);
   };
 
   return (
@@ -630,18 +689,52 @@ function PagamentosTab() {
         </div>
       )}
 
+      {/* Seletor de Cliente / Empresa */}
+      {companies.length > 0 && (
+        <div className="p-4 bg-blue-50/70 rounded-2xl border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-wider text-blue-900">
+              Cliente / Loja Configurada
+            </div>
+            <div className="text-xs text-blue-700 mt-0.5">
+              Selecione o cliente (ex.: Empório, Altas Horas) para definir as formas de pagamento aceitas.
+            </div>
+          </div>
+          <select
+            value={selectedCompanyId}
+            onChange={(e) => void handleSelectCompany(e.target.value)}
+            disabled={loadingCompany}
+            className="bg-white border border-blue-300 rounded-xl px-3.5 py-2 text-sm font-bold text-gray-900 min-w-[260px]"
+          >
+            {companies.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} {c.document ? `(${c.document})` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* 1. Formas de Pagamento Ativas no PDV */}
       <div className="p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
-        <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
-          1. Formas de Pagamento Ativas no PDV
-        </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
+            1. Formas de Pagamento Aceitas pelo Cliente
+          </h3>
+          {loadingCompany && (
+            <span className="text-xs font-semibold text-blue-600">Carregando...</span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {([
             { key: "MONEY", label: "Dinheiro" },
             { key: "PIX", label: "PIX" },
             { key: "CREDIT_CARD", label: "Cartão Crédito" },
             { key: "DEBIT_CARD", label: "Cartão Débito" },
             { key: "VOUCHER", label: "Voucher / Vale" },
+            { key: "CREDIT_STORE", label: "Fiado / Crediário" },
+            { key: "BOLETO", label: "Boleto Bancário" },
+            { key: "TRANSFER", label: "Transferência / Convênio" },
           ] as const).map(m => {
             const active = cfg.enabledMethods[m.key] !== false;
             return (
@@ -852,14 +945,11 @@ function PagamentosTab() {
       <div className="pt-2">
         <button
           type="button"
-          onClick={() => {
-            savePdvPaymentConfig(cfg);
-            setSavedToast(true);
-            setTimeout(() => setSavedToast(false), 3000);
-          }}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-bold flex items-center gap-2 shadow-md shadow-blue-500/20 transition-colors cursor-pointer"
+          onClick={() => void handleSaveToDb()}
+          disabled={saving || loadingCompany}
+          className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-bold flex items-center gap-2 shadow-md shadow-blue-500/20 transition-colors cursor-pointer disabled:opacity-60"
         >
-          <Save size={18} /> Salvar Configurações de Pagamento
+          <Save size={18} /> {saving ? "Salvando no Sistema..." : "Salvar Configurações de Pagamento"}
         </button>
       </div>
     </div>

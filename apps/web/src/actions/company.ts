@@ -4,6 +4,11 @@ import { prisma } from "@emporio/database";
 import { getSession } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import {
+  PdvPaymentConfig,
+  DEFAULT_PDV_PAYMENT_CONFIG,
+  mergePdvPaymentConfig,
+} from "@/lib/pdvPaymentConfig";
 import { toPlain } from "@/lib/serialize";
 import { isProductEligibleForStore } from "@/lib/storeEligibility";
 
@@ -610,4 +615,106 @@ export async function getPublicCompany(companyIdOrSlug: string) {
       categories,
     }),
   };
+}
+
+// ─── Formas de Pagamento Aceitas por Empresa/Cliente (Banco de Dados) ──────────
+const PDV_PAYMENT_MODULE_KEY = "PDV_PAYMENT_CONFIG";
+
+export async function listCompaniesForSettingsAction() {
+  const session = await getSession();
+  if (!session?.companyId) {
+    return { success: false as const, companies: [], activeCompanyId: "" };
+  }
+
+  const isMaster = String(session.role || "").toUpperCase() === "ADMIN";
+  const companies = await prisma.company.findMany({
+    where: isMaster ? {} : { id: session.companyId },
+    select: { id: true, name: true, document: true },
+    orderBy: { name: "asc" },
+  });
+
+  return {
+    success: true as const,
+    activeCompanyId: session.companyId,
+    companies,
+  };
+}
+
+export async function getCompanyPaymentConfigAction(targetCompanyId?: string) {
+  try {
+    const session = await getSession();
+    const companyId = targetCompanyId || session?.companyId;
+    if (!companyId) {
+      return { success: false as const, config: DEFAULT_PDV_PAYMENT_CONFIG, companyId: "" };
+    }
+
+    const mod = await prisma.companyModule.findUnique({
+      where: {
+        companyId_moduleKey: {
+          companyId,
+          moduleKey: PDV_PAYMENT_MODULE_KEY,
+        },
+      },
+    });
+
+    const parsed = mod?.config ? JSON.parse(mod.config) : null;
+    return {
+      success: true as const,
+      companyId,
+      config: mergePdvPaymentConfig(parsed),
+    };
+  } catch {
+    return {
+      success: false as const,
+      companyId: targetCompanyId || "",
+      config: DEFAULT_PDV_PAYMENT_CONFIG,
+    };
+  }
+}
+
+export async function saveCompanyPaymentConfigAction(
+  config: PdvPaymentConfig,
+  targetCompanyId?: string
+) {
+  try {
+    const session = await getSession();
+    if (!session?.companyId) {
+      return { success: false as const, error: "Sessão não autorizada." };
+    }
+
+    const isAdmin = String(session.role || "").toUpperCase() === "ADMIN";
+    const companyId = isAdmin && targetCompanyId ? targetCompanyId : session.companyId;
+    const normalized = mergePdvPaymentConfig(config);
+
+    await prisma.companyModule.upsert({
+      where: {
+        companyId_moduleKey: {
+          companyId,
+          moduleKey: PDV_PAYMENT_MODULE_KEY,
+        },
+      },
+      update: {
+        active: true,
+        config: JSON.stringify(normalized),
+      },
+      create: {
+        companyId,
+        moduleKey: PDV_PAYMENT_MODULE_KEY,
+        active: true,
+        config: JSON.stringify(normalized),
+      },
+    });
+
+    revalidatePath("/settings");
+    revalidatePath("/pdv");
+    revalidatePath("/pdv/mobile");
+    revalidatePath("/vendas-diretas");
+
+    return { success: true as const, companyId, config: normalized };
+  } catch (err: any) {
+    return {
+      success: false as const,
+      error: err?.message || "Erro ao salvar formas de pagamento do cliente.",
+    };
+  }
 }

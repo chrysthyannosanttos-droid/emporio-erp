@@ -13,6 +13,9 @@ export interface PdvPaymentConfig {
     CREDIT_CARD: boolean;
     DEBIT_CARD: boolean;
     VOUCHER: boolean;
+    CREDIT_STORE?: boolean;
+    BOLETO?: boolean;
+    TRANSFER?: boolean;
   };
   // Maquinetas (Administradoras) que este cliente utiliza
   acquirers: string[];
@@ -32,6 +35,9 @@ export const DEFAULT_PDV_PAYMENT_CONFIG: PdvPaymentConfig = {
     CREDIT_CARD: true,
     DEBIT_CARD: true,
     VOUCHER: true,
+    CREDIT_STORE: true,
+    BOLETO: true,
+    TRANSFER: true,
   },
   acquirers: ["Stone", "Rede", "Cielo", "PagBank", "Getnet"],
   brands: ["Visa", "Mastercard", "Elo", "Hipercard", "Amex", "Alelo / VR"],
@@ -65,28 +71,32 @@ export const ALL_SUGGESTED_BRANDS = [
 
 const STORAGE_KEY = "EMPORIO_PDV_PAYMENT_CONFIG";
 
+export function mergePdvPaymentConfig(parsed: any): PdvPaymentConfig {
+  if (!parsed || typeof parsed !== "object") return DEFAULT_PDV_PAYMENT_CONFIG;
+  return {
+    ...DEFAULT_PDV_PAYMENT_CONFIG,
+    ...parsed,
+    enabledMethods: {
+      ...DEFAULT_PDV_PAYMENT_CONFIG.enabledMethods,
+      ...(parsed.enabledMethods || {}),
+    },
+    acquirers:
+      Array.isArray(parsed.acquirers) && parsed.acquirers.length > 0
+        ? parsed.acquirers
+        : DEFAULT_PDV_PAYMENT_CONFIG.acquirers,
+    brands:
+      Array.isArray(parsed.brands) && parsed.brands.length > 0
+        ? parsed.brands
+        : DEFAULT_PDV_PAYMENT_CONFIG.brands,
+  };
+}
+
 export function loadPdvPaymentConfig(): PdvPaymentConfig {
   if (typeof window === "undefined") return DEFAULT_PDV_PAYMENT_CONFIG;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_PDV_PAYMENT_CONFIG;
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_PDV_PAYMENT_CONFIG,
-      ...parsed,
-      enabledMethods: {
-        ...DEFAULT_PDV_PAYMENT_CONFIG.enabledMethods,
-        ...(parsed.enabledMethods || {}),
-      },
-      acquirers:
-        Array.isArray(parsed.acquirers) && parsed.acquirers.length > 0
-          ? parsed.acquirers
-          : DEFAULT_PDV_PAYMENT_CONFIG.acquirers,
-      brands:
-        Array.isArray(parsed.brands) && parsed.brands.length > 0
-          ? parsed.brands
-          : DEFAULT_PDV_PAYMENT_CONFIG.brands,
-    };
+    return mergePdvPaymentConfig(JSON.parse(raw));
   } catch {
     return DEFAULT_PDV_PAYMENT_CONFIG;
   }

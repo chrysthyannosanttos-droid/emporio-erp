@@ -26,6 +26,8 @@ import {
   listRecentDirectSalesAction,
 } from "@/actions/directSale";
 import { getSaleByIdAdmin, SaleAdminRecord } from "@/actions/salesAdmin";
+import { getCompanyPaymentConfigAction } from "@/actions/company";
+import { DEFAULT_PDV_PAYMENT_CONFIG, PdvPaymentConfig } from "@/lib/pdvPaymentConfig";
 import { SaleEditModal, SaleDeleteCancelModal } from "@/components/SaleAdminModals";
 
 type PaymentMethod =
@@ -57,6 +59,13 @@ export default function VendasDiretasPage() {
 
   // Pagamento / Boleto
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("BOLETO");
+  const [paymentCfg, setPaymentCfg] = useState<PdvPaymentConfig>(DEFAULT_PDV_PAYMENT_CONFIG);
+
+  useEffect(() => {
+    void getCompanyPaymentConfigAction().then((res) => {
+      if (res.success) setPaymentCfg(res.config);
+    });
+  }, []);
   const [installments, setInstallments] = useState(1);
   const [firstDueDate, setFirstDueDate] = useState(defaultFirstDueDate);
   const [intervalDays, setIntervalDays] = useState(30);
@@ -466,14 +475,16 @@ export default function VendasDiretasPage() {
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: "BOLETO", label: "Boleto" },
-                  { id: "PIX", label: "PIX" },
-                  { id: "DINHEIRO", label: "Dinheiro" },
-                  { id: "CREDIT_CARD", label: "Crédito" },
-                  { id: "DEBIT_CARD", label: "Débito" },
-                  { id: "TRANSFERENCIA", label: "TED/DOC" },
+                  { id: "BOLETO", label: "Boleto", cfgKey: "BOLETO" },
+                  { id: "PIX", label: "PIX", cfgKey: "PIX" },
+                  { id: "DINHEIRO", label: "Dinheiro", cfgKey: "MONEY" },
+                  { id: "CREDIT_CARD", label: "Crédito", cfgKey: "CREDIT_CARD" },
+                  { id: "DEBIT_CARD", label: "Débito", cfgKey: "DEBIT_CARD" },
+                  { id: "TRANSFERENCIA", label: "TED/DOC", cfgKey: "TRANSFER" },
                 ] as const
-              ).map((m) => (
+              )
+                .filter((m) => (paymentCfg.enabledMethods as any)[m.cfgKey] !== false)
+                .map((m) => (
                 <button
                   key={m.id}
                   type="button"
