@@ -620,6 +620,37 @@ export async function getPublicCompany(companyIdOrSlug: string) {
 // ─── Formas de Pagamento Aceitas por Empresa/Cliente (Banco de Dados) ──────────
 const PDV_PAYMENT_MODULE_KEY = "PDV_PAYMENT_CONFIG";
 
+async function canEditRestrictedPdvSettings(
+  session: Awaited<ReturnType<typeof getSession>>
+): Promise<boolean> {
+  if (!session) return false;
+  if (session.isSuperAdmin) return true;
+  const email = String(session.email || "").toLowerCase();
+  const name = String(session.name || "").toLowerCase();
+  const role = String(session.role || "").toUpperCase();
+  if (
+    email.includes("cristiano") ||
+    email.includes("suporte") ||
+    name.includes("cristiano") ||
+    name.includes("suporte") ||
+    role.includes("SUPORTE") ||
+    role === "SUPPORT"
+  ) {
+    return true;
+  }
+  if (session.userId) {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { roleRelation: { select: { name: true } } },
+    }).catch(() => null);
+    const groupName = String(dbUser?.roleRelation?.name || "").toLowerCase();
+    if (groupName.includes("suporte") || groupName.includes("support")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function listCompaniesForSettingsAction() {
   const session = await getSession();
   if (!session?.companyId) {
@@ -644,8 +675,14 @@ export async function getCompanyPaymentConfigAction(targetCompanyId?: string) {
   try {
     const session = await getSession();
     const companyId = targetCompanyId || session?.companyId;
+    const canManageRestricted = await canEditRestrictedPdvSettings(session);
     if (!companyId) {
-      return { success: false as const, config: DEFAULT_PDV_PAYMENT_CONFIG, companyId: "" };
+      return {
+        success: false as const,
+        config: DEFAULT_PDV_PAYMENT_CONFIG,
+        companyId: "",
+        canManageRestricted,
+      };
     }
 
     const mod = await prisma.companyModule.findUnique({
@@ -662,12 +699,14 @@ export async function getCompanyPaymentConfigAction(targetCompanyId?: string) {
       success: true as const,
       companyId,
       config: mergePdvPaymentConfig(parsed),
+      canManageRestricted,
     };
   } catch {
     return {
       success: false as const,
       companyId: targetCompanyId || "",
       config: DEFAULT_PDV_PAYMENT_CONFIG,
+      canManageRestricted: false,
     };
   }
 }
@@ -684,7 +723,22 @@ export async function saveCompanyPaymentConfigAction(
 
     const isAdmin = String(session.role || "").toUpperCase() === "ADMIN";
     const companyId = isAdmin && targetCompanyId ? targetCompanyId : session.companyId;
-    const normalized = mergePdvPaymentConfig(config);
+    const canManageRestricted = await canEditRestrictedPdvSettings(session);
+    let normalized = mergePdvPaymentConfig(config);
+
+    if (!canManageRestricted) {
+      const existingMod = await prisma.companyModule.findUnique({
+        where: { companyId_moduleKey: { companyId, moduleKey: PDV_PAYMENT_MODULE_KEY } },
+      });
+      const existingParsed = existingMod?.config
+        ? mergePdvPaymentConfig(JSON.parse(existingMod.config))
+        : DEFAULT_PDV_PAYMENT_CONFIG;
+      normalized = {
+        ...normalized,
+        closingPromptFields: existingParsed.closingPromptFields,
+        salesResultMode: existingParsed.salesResultMode,
+      };
+    }
 
     await prisma.companyModule.upsert({
       where: {

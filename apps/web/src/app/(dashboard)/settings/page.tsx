@@ -613,6 +613,7 @@ function PagamentosTab() {
   const [savedToast, setSavedToast] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingCompany, setLoadingCompany] = useState(true);
+  const [canManageRestricted, setCanManageRestricted] = useState(false);
   const [companies, setCompanies] = useState<Array<{ id: string; name: string; document: string | null }>>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
   const [activeCompanyId, setActiveCompanyId] = useState<string>("");
@@ -631,6 +632,7 @@ function PagamentosTab() {
         const cfgRes = await getCompanyPaymentConfigAction(initialId);
         if (mounted && cfgRes.success) {
           setCfg(cfgRes.config);
+          setCanManageRestricted(Boolean(cfgRes.canManageRestricted));
         }
       } else {
         setCfg(loadPdvPaymentConfig());
@@ -648,6 +650,7 @@ function PagamentosTab() {
     const res = await getCompanyPaymentConfigAction(companyId);
     if (res.success) {
       setCfg(res.config);
+      setCanManageRestricted(Boolean(res.canManageRestricted));
     }
     setLoadingCompany(false);
   };
@@ -763,93 +766,96 @@ function PagamentosTab() {
         </div>
       </div>
 
-      {/* 1B. Campos Solicitados no Fechamento de Caixa */}
-      <div className="p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
-        <div>
-          <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
-            Fechamento de Caixa — O que pedir ao operador
-          </h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Marque apenas os valores que o operador deve informar na contagem física ao fechar o caixa. Os desmarcados são conciliados automaticamente.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          {(
-            [
-              { key: "MONEY", label: "Dinheiro (Espécie)" },
-              { key: "CARD", label: "Cartão (Crédito / Débito)" },
-              { key: "PIX", label: "PIX" },
-            ] as const
-          ).map((f) => {
-            const checked = cfg.closingPromptFields?.[f.key] ?? true;
-            return (
-              <label
-                key={f.key}
-                className={`flex items-center gap-2.5 p-3 rounded-xl border font-bold text-xs cursor-pointer transition-all ${
-                  checked
-                    ? "bg-emerald-50 border-emerald-500 text-emerald-800"
-                    : "bg-white border-gray-200 text-gray-500"
+      {/* 1B e 1C: Configs avançadas de Fechamento e Agrupamento — exclusivas para Cristiano / Grupo Suporte */}
+      {canManageRestricted && (
+        <>
+          <div className="p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
+                Fechamento de Caixa — O que pedir ao operador
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Marque apenas os valores que o operador deve informar na contagem física ao fechar o caixa. Os desmarcados são conciliados automaticamente.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {(
+                [
+                  { key: "MONEY", label: "Dinheiro (Espécie)" },
+                  { key: "CARD", label: "Cartão (Crédito / Débito)" },
+                  { key: "PIX", label: "PIX" },
+                ] as const
+              ).map((f) => {
+                const checked = cfg.closingPromptFields?.[f.key] ?? true;
+                return (
+                  <label
+                    key={f.key}
+                    className={`flex items-center gap-2.5 p-3 rounded-xl border font-bold text-xs cursor-pointer transition-all ${
+                      checked
+                        ? "bg-emerald-50 border-emerald-500 text-emerald-800"
+                        : "bg-white border-gray-200 text-gray-500"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        updateCfg({
+                          ...cfg,
+                          closingPromptFields: {
+                            MONEY: cfg.closingPromptFields?.MONEY ?? true,
+                            CARD: cfg.closingPromptFields?.CARD ?? true,
+                            PIX: cfg.closingPromptFields?.PIX ?? true,
+                            [f.key]: e.target.checked,
+                          },
+                        })
+                      }
+                    />
+                    {f.label}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
+                Resultado das Vendas — Agrupamento (Dia vs Caixa Aberto)
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Para lojas noturnas que abrem em um dia e fecham na madrugada do outro (ex.: Altas Horas), use <strong>Por Caixa Aberto</strong> para não dividir as vendas à meia-noite.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => updateCfg({ ...cfg, salesResultMode: "DAY" })}
+                className={`text-left p-3.5 rounded-xl border cursor-pointer transition-all ${
+                  (cfg.salesResultMode ?? "DAY") === "DAY"
+                    ? "bg-blue-50 border-blue-500 text-blue-900"
+                    : "bg-white border-gray-200 text-gray-600"
                 }`}
               >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) =>
-                    updateCfg({
-                      ...cfg,
-                      closingPromptFields: {
-                        MONEY: cfg.closingPromptFields?.MONEY ?? true,
-                        CARD: cfg.closingPromptFields?.CARD ?? true,
-                        PIX: cfg.closingPromptFields?.PIX ?? true,
-                        [f.key]: e.target.checked,
-                      },
-                    })
-                  }
-                />
-                {f.label}
-              </label>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 1C. Apuração do Resultado das Vendas (Por Dia vs Por Caixa Aberto) */}
-      <div className="p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
-        <div>
-          <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
-            Resultado das Vendas — Agrupamento (Dia vs Caixa Aberto)
-          </h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Para lojas noturnas que abrem em um dia e fecham na madrugada do outro (ex.: Altas Horas), use <strong>Por Caixa Aberto</strong> para não dividir as vendas à meia-noite.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => updateCfg({ ...cfg, salesResultMode: "DAY" })}
-            className={`text-left p-3.5 rounded-xl border cursor-pointer transition-all ${
-              (cfg.salesResultMode ?? "DAY") === "DAY"
-                ? "bg-blue-50 border-blue-500 text-blue-900"
-                : "bg-white border-gray-200 text-gray-600"
-            }`}
-          >
-            <div className="font-bold text-xs">Por Dia (Calendário 00:00 às 23:59)</div>
-            <div className="text-[11px] opacity-80 mt-0.5">Ideal para lojas com funcionamento diurno no mesmo dia.</div>
-          </button>
-          <button
-            type="button"
-            onClick={() => updateCfg({ ...cfg, salesResultMode: "CASH_SESSION" })}
-            className={`text-left p-3.5 rounded-xl border cursor-pointer transition-all ${
-              cfg.salesResultMode === "CASH_SESSION"
-                ? "bg-indigo-50 border-indigo-500 text-indigo-900"
-                : "bg-white border-gray-200 text-gray-600"
-            }`}
-          >
-            <div className="font-bold text-xs">Por Caixa Aberto (Turno / Madrugada)</div>
-            <div className="text-[11px] opacity-80 mt-0.5">Soma todas as vendas da abertura até o fechamento do caixa, mesmo virando a noite.</div>
-          </button>
-        </div>
-      </div>
+                <div className="font-bold text-xs">Por Dia (Calendário 00:00 às 23:59)</div>
+                <div className="text-[11px] opacity-80 mt-0.5">Ideal para lojas com funcionamento diurno no mesmo dia.</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => updateCfg({ ...cfg, salesResultMode: "CASH_SESSION" })}
+                className={`text-left p-3.5 rounded-xl border cursor-pointer transition-all ${
+                  cfg.salesResultMode === "CASH_SESSION"
+                    ? "bg-indigo-50 border-indigo-500 text-indigo-900"
+                    : "bg-white border-gray-200 text-gray-600"
+                }`}
+              >
+                <div className="font-bold text-xs">Por Caixa Aberto (Turno / Madrugada)</div>
+                <div className="text-[11px] opacity-80 mt-0.5">Soma todas as vendas da abertura até o fechamento do caixa, mesmo virando a noite.</div>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* 2. Modo de Operação Cartão (Maquineta POS vs Direto) */}
       <div className="p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-4">
