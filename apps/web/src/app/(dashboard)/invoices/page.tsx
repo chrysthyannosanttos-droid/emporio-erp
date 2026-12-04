@@ -1423,56 +1423,44 @@ export default function InvoicesPage() {
         ══════════════════════════════════════════════════════════════════════ */}
         {(step === "idle" || step === "done") && activeTab === "manual" && (
           <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 space-y-5 overflow-y-auto">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-gray-100 pb-4">
               <div>
                 <h2 className="text-lg font-black text-gray-900">
-                  Entrada Manual de Nota &amp; Nota Própria (Entrada)
+                  {manualMode === "PROPRIA" ? "Entrada Própria (Produção / Loja)" : "Entrada de Compra / Cupom"}
                 </h2>
                 <p className="text-xs text-gray-500">
-                  Lance notas manualmente (quando tiver apenas PDF/papel) ou registre uma Nota Própria de Entrada da loja.
+                  {manualMode === "PROPRIA"
+                    ? "Registre entrada de produção própria ou ajuste interno da loja."
+                    : "Preencha pela chave de 44 dígitos, foto do cupom, QR Code ou manualmente."}
                 </p>
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setManualMode("TERCEIRO")}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-black border cursor-pointer ${
-                    manualMode === "TERCEIRO"
-                      ? "bg-blue-600 text-white border-blue-600"
-                      : "bg-gray-50 text-gray-700 border-gray-200"
-                  }`}
-                >
-                  Nota de Terceiro (Manual)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setManualMode("PROPRIA")}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-black border cursor-pointer ${
-                    manualMode === "PROPRIA"
-                      ? "bg-emerald-600 text-white border-emerald-600"
-                      : "bg-gray-50 text-gray-700 border-gray-200"
-                  }`}
-                >
-                  Nota Própria (Entrada Loja)
-                </button>
-              </div>
-            </div>
 
-            {/* Leitura Rápida de Cupom Fiscal (Foto IA / QR Code / Consumidor Final) */}
-            <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
-                  <Sparkles size={14} className="text-indigo-600" />
-                  Compra por Cupom Fiscal (NFC-e / Papel / Consumidor Final)
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-xl bg-gray-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setManualMode("TERCEIRO")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-colors ${
+                      manualMode === "TERCEIRO"
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    Compra / Cupom
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualMode("PROPRIA")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-colors ${
+                      manualMode === "PROPRIA"
+                        ? "bg-emerald-600 text-white shadow-xs"
+                        : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    Entrada Própria
+                  </button>
                 </div>
-                <p className="text-[11px] text-indigo-800">
-                  Mesmo em cupom como <strong>Consumidor Final</strong>, você pode dar entrada normal no estoque e financeiro lendo por Foto, QR Code ou Chave de 44 dígitos.
-                </p>
-                {couponMsg && (
-                  <p className="text-[11px] font-bold text-emerald-700 pt-1">{couponMsg}</p>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2 shrink-0">
+
                 <input
                   ref={couponPhotoInputRef}
                   type="file"
@@ -1489,10 +1477,10 @@ export default function InvoicesPage() {
                   type="button"
                   disabled={couponReading}
                   onClick={() => couponPhotoInputRef.current?.click()}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-xs"
+                  className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-xs"
                 >
                   {couponReading ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
-                  Ler Cupom por Foto / IA
+                  Foto (IA)
                 </button>
                 <button
                   type="button"
@@ -1501,13 +1489,19 @@ export default function InvoicesPage() {
                     setQrTextInput("");
                     setIsQrModalOpen(true);
                   }}
-                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="px-3 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-900 border border-indigo-200 text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
                   <QrCode size={14} />
-                  Ler QR Code / Link
+                  QR Code
                 </button>
               </div>
             </div>
+
+            {couponMsg && (
+              <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
+                {couponMsg}
+              </p>
+            )}
 
             {isQrModalOpen && (
               <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
