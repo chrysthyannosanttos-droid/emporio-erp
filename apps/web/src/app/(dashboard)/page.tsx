@@ -47,7 +47,7 @@ export default async function Dashboard() {
 
   // Varejo / Empório: Consulta ultrarrápida (1 query agrupada no banco)
   const overview = await getDashboardOverview();
-  const { payments, recentMovements, storesPerformance, topProducts, kpis, soldItemsList, rupturesList } = overview;
+  const { payments, recentMovements, storesPerformance, topProducts, kpis, soldItemsList, rupturesList, salesResultMode, sessionLabel } = overview;
   const totalPagamentos = payments.total || 0;
 
   // Cálculo percentuais para o donut
@@ -64,6 +64,17 @@ export default async function Dashboard() {
 
   return (
     <div className="space-y-5 text-gray-800 font-sans pb-16">
+
+      {salesResultMode === "CASH_SESSION" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-xl px-4 py-2.5 text-xs font-bold">
+          <span>
+            Apuração por Caixa Aberto (Turno Noturno) {sessionLabel ? `· ${sessionLabel}` : "· Nenhum caixa registrado"}
+          </span>
+          <a href="/settings" className="text-indigo-700 underline hover:text-indigo-900 font-black">
+            Alterar em Configurações
+          </a>
+        </div>
+      )}
 
       {/* ── 1. TOP 5 KPI CARDS COM MODAIS INTERATIVOS CONECTADOS AO BANCO ── */}
       <KpiCardsSection

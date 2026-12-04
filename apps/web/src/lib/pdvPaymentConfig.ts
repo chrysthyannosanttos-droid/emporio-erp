@@ -17,6 +17,14 @@ export interface PdvPaymentConfig {
     BOLETO?: boolean;
     TRANSFER?: boolean;
   };
+  // Campos solicitados na contagem do Fechamento de Caixa
+  closingPromptFields: {
+    MONEY: boolean;
+    CARD: boolean;
+    PIX: boolean;
+  };
+  // Modo de apuração dos resultados de venda: por Dia calendário ou por Caixa Aberto (turno)
+  salesResultMode: "DAY" | "CASH_SESSION";
   // Maquinetas (Administradoras) que este cliente utiliza
   acquirers: string[];
   // Bandeiras que este cliente aceita
@@ -39,6 +47,12 @@ export const DEFAULT_PDV_PAYMENT_CONFIG: PdvPaymentConfig = {
     BOLETO: true,
     TRANSFER: true,
   },
+  closingPromptFields: {
+    MONEY: true,
+    CARD: true,
+    PIX: true,
+  },
+  salesResultMode: "DAY",
   acquirers: ["Stone", "Rede", "Cielo", "PagBank", "Getnet"],
   brands: ["Visa", "Mastercard", "Elo", "Hipercard", "Amex", "Alelo / VR"],
 };
@@ -80,6 +94,11 @@ export function mergePdvPaymentConfig(parsed: any): PdvPaymentConfig {
       ...DEFAULT_PDV_PAYMENT_CONFIG.enabledMethods,
       ...(parsed.enabledMethods || {}),
     },
+    closingPromptFields: {
+      ...DEFAULT_PDV_PAYMENT_CONFIG.closingPromptFields,
+      ...(parsed.closingPromptFields || {}),
+    },
+    salesResultMode: parsed.salesResultMode === "CASH_SESSION" ? "CASH_SESSION" : "DAY",
     acquirers:
       Array.isArray(parsed.acquirers) && parsed.acquirers.length > 0
         ? parsed.acquirers

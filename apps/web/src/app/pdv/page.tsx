@@ -44,6 +44,7 @@ import { getCustomers } from "@/actions/customer";
 import { logout } from "@/actions/auth";
 import { testSefazConnectionAction, getFiscalConfig } from "@/actions/fiscalConfig";
 import { getPdvScreensaverConfig } from "@/actions/pdvScreensaver";
+import { getCompanyPaymentConfigAction } from "@/actions/company";
 import {
   loadPdvPaymentConfig,
   savePdvPaymentConfig,
@@ -1301,6 +1302,18 @@ function PDVContainer() {
       }
     };
     syncConfig();
+    getCompanyPaymentConfigAction().then((res) => {
+      if (res?.success && res.config) {
+        setPdvPayConfig(res.config);
+        savePdvPaymentConfig(res.config);
+        if (res.config.acquirers.length > 0 && !res.config.acquirers.includes(posAcquirer)) {
+          setPosAcquirer(res.config.acquirers[0]);
+        }
+        if (res.config.brands.length > 0 && !res.config.brands.includes(posBrand)) {
+          setPosBrand(res.config.brands[0]);
+        }
+      }
+    }).catch(() => {});
     window.addEventListener("pdv-payment-config-updated", syncConfig);
     return () => window.removeEventListener("pdv-payment-config-updated", syncConfig);
   }, []);
@@ -4405,70 +4418,93 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Contagem Física: Dinheiro (R$)</label>
-                    <input
-                      type="number"
-                      value={countedMoney}
-                      onChange={e => setCountedMoney(e.target.value)}
-                      placeholder="Total em Espécie"
-                      className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-900 font-mono text-lg text-right px-4 py-3 rounded-xl outline-none transition-all shadow-sm"
-                      step="0.01"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Contagem Física: Cartão (R$)</label>
-                    <input
-                      type="number"
-                      value={countedCard}
-                      onChange={e => setCountedCard(e.target.value)}
-                      placeholder="Soma das vias de cartão"
-                      className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-900 font-mono text-lg text-right px-4 py-3 rounded-xl outline-none transition-all shadow-sm"
-                      step="0.01"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Contagem Física: PIX (R$)</label>
-                    <input
-                      type="number"
-                      value={countedPix}
-                      onChange={e => setCountedPix(e.target.value)}
-                      placeholder="Relatório de PIX recebidos"
-                      className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-900 font-mono text-lg text-right px-4 py-3 rounded-xl outline-none transition-all shadow-sm"
-                      step="0.01"
-                    />
-                  </div>
-                </div>
+                {(() => {
+                  const askMoney = pdvPayConfig.closingPromptFields?.MONEY ?? true;
+                  const askCard = pdvPayConfig.closingPromptFields?.CARD ?? true;
+                  const askPix = pdvPayConfig.closingPromptFields?.PIX ?? true;
+                  const activeCount = [askMoney, askCard, askPix].filter(Boolean).length;
+                  const colsClass = activeCount === 1 ? "md:grid-cols-1 max-w-md" : activeCount === 2 ? "md:grid-cols-2" : "md:grid-cols-3";
+                  return (
+                    <>
+                      {activeCount === 0 ? (
+                        <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 text-xs text-gray-600 font-medium">
+                          Fechamento simplificado ativo: nenhum valor físico precisa ser digitado para este cliente.
+                        </div>
+                      ) : (
+                        <div className={`grid grid-cols-1 ${colsClass} gap-5`}>
+                          {askMoney && (
+                            <div className="space-y-2">
+                              <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Contagem Física: Dinheiro (R$)</label>
+                              <input
+                                type="number"
+                                value={countedMoney}
+                                onChange={e => setCountedMoney(e.target.value)}
+                                placeholder="Total em Espécie"
+                                className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-900 font-mono text-lg text-right px-4 py-3 rounded-xl outline-none transition-all shadow-sm"
+                                step="0.01"
+                              />
+                            </div>
+                          )}
+                          {askCard && (
+                            <div className="space-y-2">
+                              <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Contagem Física: Cartão (R$)</label>
+                              <input
+                                type="number"
+                                value={countedCard}
+                                onChange={e => setCountedCard(e.target.value)}
+                                placeholder="Soma das vias de cartão"
+                                className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-900 font-mono text-lg text-right px-4 py-3 rounded-xl outline-none transition-all shadow-sm"
+                                step="0.01"
+                              />
+                            </div>
+                          )}
+                          {askPix && (
+                            <div className="space-y-2">
+                              <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Contagem Física: PIX (R$)</label>
+                              <input
+                                type="number"
+                                value={countedPix}
+                                onChange={e => setCountedPix(e.target.value)}
+                                placeholder="Relatório de PIX recebidos"
+                                className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-900 font-mono text-lg text-right px-4 py-3 rounded-xl outline-none transition-all shadow-sm"
+                                step="0.01"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
 
-                <div>
-                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">Observações do Fechamento</label>
-                  <textarea
-                    value={closingNote}
-                    onChange={e => setClosingNote(e.target.value)}
-                    placeholder="Adicione qualquer observação ou detalhe sobre discrepâncias..."
-                    className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-800 px-4 py-3 rounded-xl outline-none text-xs resize-none transition-all shadow-sm"
-                    rows={3}
-                  />
-                </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">Observações do Fechamento</label>
+                        <textarea
+                          value={closingNote}
+                          onChange={e => setClosingNote(e.target.value)}
+                          placeholder="Adicione qualquer observação ou detalhe sobre discrepâncias..."
+                          className="w-full bg-white border border-gray-200 focus:border-blue-600 text-gray-800 px-4 py-3 rounded-xl outline-none text-xs resize-none transition-all shadow-sm"
+                          rows={3}
+                        />
+                      </div>
 
-                <div className="flex gap-4 pt-4 border-t border-gray-100">
-                  <button onClick={() => setModal("")} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-3.5 rounded-xl text-xs transition-all">
-                    CANCELAR
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (!countedMoney || !countedCard || !countedPix) {
-                        alert("Por favor, preencha todos os campos de contagem.");
-                        return;
-                      }
-                      setClosingStep("result");
-                    }}
-                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-xs tracking-widest transition-all shadow-md shadow-blue-500/20"
-                  >
-                    AVANÇAR PARA CONCILIAÇÃO
-                  </button>
-                </div>
+                      <div className="flex gap-4 pt-4 border-t border-gray-100">
+                        <button onClick={() => setModal("")} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-3.5 rounded-xl text-xs transition-all">
+                          CANCELAR
+                        </button>
+                        <button
+                          onClick={() => {
+                            if ((askMoney && !countedMoney) || (askCard && !countedCard) || (askPix && !countedPix)) {
+                              alert("Por favor, preencha os campos de contagem solicitados.");
+                              return;
+                            }
+                            setClosingStep("result");
+                          }}
+                          className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-xs tracking-widest transition-all shadow-md shadow-blue-500/20"
+                        >
+                          AVANÇAR PARA CONCILIAÇÃO
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             ) : (
               /* Phase 2: Conciliation Comparison */
@@ -4518,10 +4554,14 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                           .filter(s => s.paymentMethod === "CREDIARIO")
                           .reduce((a, s) => a + s.total, 0);
 
+                        const askMoney = pdvPayConfig.closingPromptFields?.MONEY ?? true;
+                        const askCard = pdvPayConfig.closingPromptFields?.CARD ?? true;
+                        const askPix = pdvPayConfig.closingPromptFields?.PIX ?? true;
+
                         const fields = [
-                          { label: "Dinheiro (Espécie)", expected: expectedMoney, counted: parseFloat(countedMoney) || 0, isCrediario: false },
-                          { label: "Cartão (Crédito/Débito)", expected: expectedCard, counted: parseFloat(countedCard) || 0, isCrediario: false },
-                          { label: "PIX", expected: expectedPix, counted: parseFloat(countedPix) || 0, isCrediario: false },
+                          { label: "Dinheiro (Espécie)", expected: expectedMoney, counted: askMoney ? (parseFloat(countedMoney) || 0) : expectedMoney, isCrediario: false },
+                          { label: "Cartão (Crédito/Débito)", expected: expectedCard, counted: askCard ? (parseFloat(countedCard) || 0) : expectedCard, isCrediario: false },
+                          { label: "PIX", expected: expectedPix, counted: askPix ? (parseFloat(countedPix) || 0) : expectedPix, isCrediario: false },
                           ...(expectedCrediario > 0
                             ? [{ label: "Crediário Funcionário (Em Aberto)", expected: expectedCrediario, counted: expectedCrediario, isCrediario: true }]
                             : []),
@@ -4566,9 +4606,13 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                         .filter(s => s.paymentMethod === "PIX")
                         .reduce((a, s) => a + s.total, 0);
 
-                      const cMoney = parseFloat(countedMoney) || 0;
-                      const cCard = parseFloat(countedCard) || 0;
-                      const cPix = parseFloat(countedPix) || 0;
+                      const askMoney = pdvPayConfig.closingPromptFields?.MONEY ?? true;
+                      const askCard = pdvPayConfig.closingPromptFields?.CARD ?? true;
+                      const askPix = pdvPayConfig.closingPromptFields?.PIX ?? true;
+
+                      const cMoney = askMoney ? (parseFloat(countedMoney) || 0) : expectedMoney;
+                      const cCard = askCard ? (parseFloat(countedCard) || 0) : expectedCard;
+                      const cPix = askPix ? (parseFloat(countedPix) || 0) : expectedPix;
 
                       const totExp = expectedMoney + expectedCard + expectedPix;
                       const totCnt = cMoney + cCard + cPix;

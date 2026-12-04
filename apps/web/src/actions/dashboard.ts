@@ -2,6 +2,7 @@
 
 import { prisma } from "@emporio/database";
 import { getSession } from "@/lib/session";
+import { DEFAULT_PDV_PAYMENT_CONFIG, mergePdvPaymentConfig } from "@/lib/pdvPaymentConfig";
 
 export async function getStoreRanking(month: number, year: number) {
   try {
@@ -414,6 +415,8 @@ export async function getDashboardOverview() {
           week: [],
           month: [],
         },
+        salesResultMode: "DAY" as "DAY" | "CASH_SESSION",
+        sessionLabel: "",
       };
     }
 
@@ -427,7 +430,50 @@ export async function getDashboardOverview() {
     const sevenDaysAgo = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
     const [spYear, spMonth] = spDateStr.split("-").map(Number);
     const monthStart = new Date(`${spYear}-${String(spMonth).padStart(2, "0")}-01T00:00:00-03:00`);
-    const earliestDate = sevenDaysAgo < monthStart ? sevenDaysAgo : monthStart;
+    let earliestDate = sevenDaysAgo < monthStart ? sevenDaysAgo : monthStart;
+
+    // Verifica modo de apuração configurado para o cliente (Por Dia vs Por Caixa Aberto)
+    const [pdvPaymentMod, recentRegisters] = await Promise.all([
+      prisma.companyModule.findUnique({
+        where: { companyId_moduleKey: { companyId, moduleKey: "PDV_PAYMENT_CONFIG" } },
+      }),
+      prisma.cashRegister.findMany({
+        where: { companyId },
+        orderBy: { openingTime: "desc" },
+        take: 2,
+      }),
+    ]);
+
+    let salesResultMode: "DAY" | "CASH_SESSION" = "DAY";
+    try {
+      const parsedCfg = pdvPaymentMod?.config ? mergePdvPaymentConfig(JSON.parse(pdvPaymentMod.config)) : DEFAULT_PDV_PAYMENT_CONFIG;
+      salesResultMode = parsedCfg.salesResultMode || "DAY";
+    } catch {}
+
+    const currentReg = recentRegisters.find((r) => r.status === "OPEN") || recentRegisters[0] || null;
+    const prevReg = currentReg ? recentRegisters.find((r) => r.id !== currentReg.id) || null : null;
+    const useCashSession = salesResultMode === "CASH_SESSION" && Boolean(currentReg);
+
+    if (useCashSession && prevReg && prevReg.openingTime < earliestDate) {
+      earliestDate = prevReg.openingTime;
+    } else if (useCashSession && currentReg && currentReg.openingTime < earliestDate) {
+      earliestDate = currentReg.openingTime;
+    }
+
+    const fmtBrDateTime = (d: Date) =>
+      d.toLocaleString("pt-BR", {
+        timeZone: "America/Sao_Paulo",
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    const sessionLabel =
+      useCashSession && currentReg
+        ? currentReg.status === "OPEN"
+          ? `Caixa Aberto desde ${fmtBrDateTime(currentReg.openingTime)}`
+          : `Último Caixa (${fmtBrDateTime(currentReg.openingTime)})`
+        : "";
 
     // Apenas 3 consultas simultâneas no banco ao invés de dezenas
     const [salesList, ruptures, stores] = await Promise.all([
@@ -474,9 +520,21 @@ export async function getDashboardOverview() {
       }),
     ]);
 
-    // Separação em memória (0ms de latência)
-    const salesToday = salesList.filter((s) => s.createdAt >= today);
-    const salesYesterday = salesList.filter((s) => s.createdAt >= yesterday && s.createdAt < today);
+    // Separação em memória (0ms de latência) — por Caixa Aberto (turno) ou por Dia calendário
+    const inRegister = (s: (typeof salesList)[number], reg: NonNullable<typeof currentReg>) =>
+      s.cashRegisterId === reg.id ||
+      (s.createdAt >= reg.openingTime && (!reg.closingTime || s.createdAt <= reg.closingTime));
+
+    const salesToday =
+      useCashSession && currentReg
+        ? salesList.filter((s) => inRegister(s, currentReg))
+        : salesList.filter((s) => s.createdAt >= today);
+    const salesYesterday =
+      useCashSession && currentReg
+        ? prevReg
+          ? salesList.filter((s) => inRegister(s, prevReg))
+          : []
+        : salesList.filter((s) => s.createdAt >= yesterday && s.createdAt < today);
 
     const faturamentoHoje = salesToday.reduce((acc, s) => acc + Number(s.total || 0), 0);
     const faturamentoOntem = salesYesterday.reduce((acc, s) => acc + Number(s.total || 0), 0);
@@ -697,6 +755,8 @@ export async function getDashboardOverview() {
       recentMovements,
       storesPerformance,
       topProducts,
+      salesResultMode,
+      sessionLabel,
     };
   } catch (err: any) {
     console.error("Error in getDashboardOverview:", err);
@@ -736,6 +796,8 @@ export async function getDashboardOverview() {
         week: [],
         month: [],
       },
+      salesResultMode: "DAY" as "DAY" | "CASH_SESSION",
+      sessionLabel: "",
     };
   }
 }
