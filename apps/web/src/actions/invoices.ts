@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/session";
 import { resolveActiveCompany } from "@/lib/tenant";
 import bundledRadarInvoices from "@/data/real_radar_invoices.json";
-import { sendSefazManifestacao, querySefazDistribuicaoDFe, querySefazByAccessKey } from "@/lib/sefazClient";
+import { sendSefazManifestacao, querySefazDistribuicaoDFe, querySefazByAccessKey, querySefazProtocolo } from "@/lib/sefazClient";
 import { acquireAdvisoryLock, buildDocumentVariants, normalizeDigits, normalizeText } from "@/lib/dedup";
 import { extractRtcItemFromDetXml, extractRtcTotalsFromXml } from "@/lib/nfeRtc2025";
 
@@ -663,7 +663,8 @@ export async function getRadarInvoices(): Promise<{ invoices: RadarInvoice[]; la
     })
     : [];
 
-  const importedNums = new Set(existingEntries.map(e => e.invoiceNum));
+  const normInv = (v?: string | null) => String(v || "").trim().replace(/^0+/, "");
+  const importedNums = new Set(existingEntries.map(e => normInv(e.invoiceNum)).filter(Boolean));
 
   // Carrega notas reais sincronizadas no banco de dados (persistente em produção/Vercel)
   let dbRadarInvoices: RadarInvoice[] = [];
@@ -785,7 +786,7 @@ export async function getRadarInvoices(): Promise<{ invoices: RadarInvoice[]; la
             totalIcms: vICMS,
             statusManifest: "CIENCIA_EMITIDA",
             xmlAvailable: true,
-            imported: importedNums.has(nNF),
+            imported: importedNums.has(normInv(nNF)),
             nsu: nNF.padStart(15, "0"),
             itemsPreview: items
           });
@@ -828,7 +829,7 @@ export async function getRadarInvoices(): Promise<{ invoices: RadarInvoice[]; la
     const isLegacy = Number.isFinite(issueTs) ? issueTs < RADAR_CUTOFF_DATE.getTime() : Boolean(inv.isLegacySaipos);
     return {
       ...inv,
-      imported: importedNums.has(inv.invoiceNum),
+      imported: importedNums.has(normInv(inv.invoiceNum)),
       isLegacySaipos: isLegacy,
       legacyTag: isLegacy ? "Nota antiga sistema Saipos" : undefined,
     };
@@ -1143,10 +1144,27 @@ export async function syncRadarWithSefazAction(options?: { resetNsu?: boolean })
   }
 }
 
+async function lookupSupplierNameByCnpj(cnpj: string): Promise<string> {
+  const clean = cnpj.replace(/\D/g, "");
+  if (clean.length !== 14) return "";
+  try {
+    const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${clean}`, {
+      signal: AbortSignal.timeout(4000),
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return "";
+    const json: any = await res.json();
+    return String(json?.nome_fantasia || json?.razao_social || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
   success: boolean;
   foundInSefaz: boolean;
   message: string;
+  model?: "55" | "65";
   data?: {
     invoiceNum: string;
     series: string;
@@ -1170,6 +1188,7 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
 
   // Dados básicos extraídos diretamente da estrutura oficial da chave de 44 dígitos
   const keyCnpj = cleanKey.slice(6, 20);
+  const keyModel = cleanKey.slice(20, 22) === "65" ? "65" : "55";
   const keySeries = String(Number(cleanKey.slice(22, 25)) || 1);
   const keyNumber = String(Number(cleanKey.slice(25, 34)) || "");
   const keyYear = `20${cleanKey.slice(2, 4)}`;
@@ -1223,7 +1242,7 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
       } catch { }
     }
 
-    // 2. Consulta fornecedor pelo CNPJ no banco local
+    // 2. Consulta fornecedor pelo CNPJ no banco local (ou BrasilAPI se ainda não cadastrado)
     const localSupplier = await prisma.supplier.findFirst({
       where: {
         companyId: company.id,
@@ -1231,6 +1250,37 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
       },
       select: { name: true, tradeName: true },
     });
+    const resolvedSupplierName =
+      localSupplier?.tradeName || localSupplier?.name || (await lookupSupplierNameByCnpj(keyCnpj));
+
+    // 2b. Se for NFC-e (modelo 65 - Cupom Fiscal), o webservice DistribuicaoDFe (modelo 55) não retorna XML.
+    // Validamos o protocolo direto na SEFAZ-AL/SVRS (NFeConsultaProtocolo4) para confirmar autorização e data real.
+    if (keyModel === "65") {
+      const proto = await querySefazProtocolo(company.id, cleanKey, "65").catch(() => ({
+        ok: false,
+        cStat: "",
+        xMotivo: "Sem resposta da SEFAZ",
+        nProt: "",
+        dhRecbto: "",
+      }));
+      const issueDate = proto.dhRecbto ? String(proto.dhRecbto).slice(0, 10) : fallbackDate;
+      return {
+        success: true,
+        foundInSefaz: Boolean(proto.ok),
+        model: "65",
+        message: proto.ok
+          ? `NFC-e #${keyNumber} (Série ${keySeries}) validada na SEFAZ (${proto.xMotivo}${proto.nProt ? ` · Prot. ${proto.nProt}` : ""}). Cabeçalho preenchido! Para puxar os itens do cupom, use "Ler Cupom por Foto / IA" ou "Ler QR Code / Link" (a SEFAZ não libera os itens da NFC-e apenas pela chave sem o hash do QR Code).`
+          : `Dados da NFC-e #${keyNumber} preenchidos pela chave (${proto.cStat ? `SEFAZ ${proto.cStat}: ${proto.xMotivo}` : proto.xMotivo || "sem retorno SEFAZ"}). Use "Ler Cupom por Foto / IA" ou "Ler QR Code / Link" para importar os itens.`,
+        data: {
+          invoiceNum: keyNumber,
+          series: keySeries,
+          issueDate,
+          supplierName: resolvedSupplierName,
+          supplierCnpj: keyCnpj,
+          items: [],
+        },
+      };
+    }
 
     // 3. Consulta direto na SEFAZ Nacional (consChNFe)
     const sefazRes = await querySefazByAccessKey(company.id, cleanKey);
@@ -1328,12 +1378,13 @@ export async function lookupNFeByAccessKeyAction(accessKey: string): Promise<{
     return {
       success: true,
       foundInSefaz: false,
+      model: keyModel,
       message: `SEFAZ (${sefazRes.cStat || "?"}): ${sefazRes.xMotivo || "XML completo indisponível sem manifestação prévia"}. Número, série e CNPJ preenchidos pela chave.`,
       data: {
         invoiceNum: keyNumber,
         series: keySeries,
         issueDate: fallbackDate,
-        supplierName: localSupplier?.tradeName || localSupplier?.name || "",
+        supplierName: resolvedSupplierName,
         supplierCnpj: keyCnpj,
         items: [],
       },

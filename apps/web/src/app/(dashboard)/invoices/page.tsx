@@ -461,6 +461,19 @@ export default function InvoicesPage() {
     setManifestSuccess("");
     try {
       const res = await lookupNFeByAccessKeyAction(clean);
+      if (clean.slice(20, 22) === "65" || res.model === "65") {
+        setManualAccessKey(clean);
+        if (res.data) {
+          if (res.data.invoiceNum) setManualInvNum(res.data.invoiceNum);
+          if (res.data.series) setManualSeries(res.data.series);
+          if (res.data.issueDate) setManualIssueDate(res.data.issueDate);
+          if (res.data.supplierName) setManualSupplierName(res.data.supplierName);
+          if (res.data.supplierCnpj) setManualSupplierDoc(res.data.supplierCnpj);
+        }
+        setKeyLookupMsg(res.message);
+        setActiveTab("manual");
+        return;
+      }
       if (res.foundInSefaz) {
         setManifestSuccess(res.message);
         await loadRadar();
@@ -841,8 +854,8 @@ export default function InvoicesPage() {
 
   const fmt = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-  const newRadarInvoices = radarInvoices.filter(inv => !inv.isLegacySaipos);
-  const legacySaiposInvoices = radarInvoices.filter(inv => inv.isLegacySaipos);
+  const newRadarInvoices = radarInvoices.filter(inv => !inv.isLegacySaipos && !inv.imported);
+  const legacySaiposInvoices = radarInvoices.filter(inv => inv.isLegacySaipos && !inv.imported);
 
   const currentTabInvoices = activeTab === "saipos" ? legacySaiposInvoices : newRadarInvoices;
 
