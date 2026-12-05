@@ -1443,17 +1443,42 @@ function parseReceiptOcrText(ocrText: string) {
   }
 
   const items: Array<{ name: string; barcode?: string; unit: string; quantity: number; unitCost: number }> = [];
-  // Padrão típico de cupom NFC-e: "001 20182 PAPEL TOALHA MIL 1 UND X 7,49 7,49" ou "LARANJA PERA 2,409 KG X 2,25 5,42"
-  const itemRegex = /^(?:\d{3}\s+)?(?:(\d{4,14})\s+)?(.+?)\s+(\d+(?:[.,]\d+)?)\s*(UN|UND|KG|G|L|LT|ML|CX|PCT|PC|FD|M)\s*[xX*]\s*(\d+(?:[.,]\d{2}))(?:\s+\d+(?:[.,]\d{2}))?$/i;
-  for (const line of lines) {
-    const m = line.match(itemRegex);
+  // Padrões tolerantes para OCR de cupom térmico (1 linha ou 2 linhas):
+  // Ex1: "001 20182 PAPEL TOALHA MIL 1 UND X 7,49 7,49"
+  // Ex2: "LARANJA PERA 2,409 KG X 2,25 5,42"
+  // Ex3 (2 linhas): linha 1 = "001 20182 PAPEL TOALHA MIL", linha 2 = "1 UND X 7,49 7,49"
+  const singleLineRegex = /^(?:[0O]\d{2}\s+)?(?:(\d{3,14})\s+)?(.+?)\s+(\d+(?:[.,]\d+)?)\s*(UN|UND|UNO|UNI|KG|GR|G|L|LT|ML|CX|PCT|PC|PÇ|FD|M)\s*[xX*×]?\s*(\d+[.,]\d{2})(?:\s+\d+[.,]\d{2})?.*$/i;
+  const qtyCostOnlyRegex = /^(\d+(?:[.,]\d+)?)\s*(UN|UND|UNO|UNI|KG|GR|G|L|LT|ML|CX|PCT|PC|PÇ|FD|M)\s*[xX*×]\s*(\d+[.,]\d{2})(?:\s+\d+[.,]\d{2})?.*$/i;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = line.match(singleLineRegex);
     if (m) {
       const barcode = m[1] || undefined;
       const name = m[2].replace(/\s+/g, " ").trim();
       const qty = parseFloat(m[3].replace(",", ".")) || 1;
-      const unit = (m[4] || "UN").toUpperCase().replace("UND", "UN");
+      const rawUnit = (m[4] || "UN").toUpperCase();
+      const unit = rawUnit.startsWith("UN") ? "UN" : rawUnit === "GR" ? "G" : rawUnit === "PÇ" ? "PC" : rawUnit;
       const unitCost = parseFloat(m[5].replace(",", ".")) || 0;
-      if (name.length >= 2 && !/TOTAL|TROCO|VALOR|TRIBUTOS/i.test(name)) {
+      if (name.length >= 2 && !/TOTAL|TROCO|VALOR|TRIBUTOS|PAGAMENTO|PIX|CART[AÃ]O|DINHEIRO/i.test(name)) {
+        items.push({ name, barcode, unit, quantity: qty, unitCost });
+        continue;
+      }
+    }
+
+    // Tenta formato em 2 linhas (descrição na linha anterior, qtd/un/valor na linha atual)
+    const m2 = line.match(qtyCostOnlyRegex);
+    if (m2 && i > 0) {
+      const prevLine = lines[i - 1];
+      const prevClean = prevLine.replace(/^[0O]\d{2}\s+/, "").trim();
+      const codeMatch = prevClean.match(/^(\d{3,14})\s+(.+)$/);
+      const barcode = codeMatch ? codeMatch[1] : undefined;
+      const name = (codeMatch ? codeMatch[2] : prevClean).replace(/\s+/g, " ").trim();
+      const qty = parseFloat(m2[1].replace(",", ".")) || 1;
+      const rawUnit = (m2[2] || "UN").toUpperCase();
+      const unit = rawUnit.startsWith("UN") ? "UN" : rawUnit === "GR" ? "G" : rawUnit === "PÇ" ? "PC" : rawUnit;
+      const unitCost = parseFloat(m2[3].replace(",", ".")) || 0;
+      if (name.length >= 2 && !/TOTAL|TROCO|VALOR|TRIBUTOS|PAGAMENTO|PIX|CART[AÃ]O|DINHEIRO|QTD|DESCRI/i.test(name)) {
         items.push({ name, barcode, unit, quantity: qty, unitCost });
       }
     }
@@ -1676,9 +1701,21 @@ Regras: unitCost deve ser o valor unitário numérico em reais. Retorne APENAS J
       }
     }
 
+    if (input.ocrText && items.length === 0 && !extractedKey) {
+      return {
+        success: false,
+        error:
+          "Não foi possível extrair os itens pela foto (QR Code ilegível e GEMINI_API_KEY não configurada). Use o botão 'QR Code' ou busque os produtos manualmente abaixo.",
+        data: { invoiceNum, series, accessKey: extractedKey, issueDate, supplierName, supplierCnpj, isConsumerFinal, items },
+      };
+    }
+
     return {
       success: true,
-      message: notes.join(" ") || "Dados do cupom processados.",
+      message:
+        items.length > 0
+          ? notes.join(" ") || `${items.length} item(ns) carregado(s) do cupom.`
+          : `${notes.join(" ")} Nenhum item foi identificado automaticamente na foto — adicione os produtos manualmente pela busca abaixo.`.trim(),
       data: {
         invoiceNum,
         series,

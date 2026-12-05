@@ -288,27 +288,44 @@ export default function InvoicesPage() {
     try {
       const { BrowserQRCodeReader } = await import("@zxing/library");
       const reader = new BrowserQRCodeReader();
-      try {
-        const res = await reader.decodeFromImageElement(img);
-        if (res?.getText()) return res.getText().trim();
-      } catch {}
-      // Tenta recortar a metade inferior (onde fica o QR Code na maioria dos cupons NFC-e)
+      const tryCanvasRegion = async (
+        sx: number,
+        sy: number,
+        sw: number,
+        sh: number,
+        boostContrast = false
+      ): Promise<string> => {
+        const canvas = document.createElement("canvas");
+        const maxDim = 1100;
+        const scale = Math.min(1, maxDim / Math.max(sw, sh));
+        canvas.width = Math.max(1, Math.floor(sw * scale));
+        canvas.height = Math.max(1, Math.floor(sh * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return "";
+        if (boostContrast) {
+          ctx.filter = "grayscale(1) contrast(1.6) brightness(1.05)";
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+        try {
+          const url = canvas.toDataURL("image/png");
+          const res = await reader.decodeFromImageUrl(url);
+          if (res?.getText()) return res.getText().trim();
+        } catch {}
+        return "";
+      };
+
       const w = img.naturalWidth || img.width;
       const h = img.naturalHeight || img.height;
       if (w > 0 && h > 0) {
-        const canvas = document.createElement("canvas");
-        const startY = Math.floor(h * 0.45);
-        canvas.width = w;
-        canvas.height = h - startY;
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(img, 0, startY, w, h - startY, 0, 0, w, h - startY);
-          const cropUrl = canvas.toDataURL("image/png");
-          try {
-            const resCrop = await reader.decodeFromImageUrl(cropUrl);
-            if (resCrop?.getText()) return resCrop.getText().trim();
-          } catch {}
-        }
+        // 1. Imagem inteira redimensionada
+        const full = await tryCanvasRegion(0, 0, w, h, false);
+        if (full) return full;
+        // 2. Metade inferior com contraste (onde fica o QR Code do cupom)
+        const bottom = await tryCanvasRegion(0, Math.floor(h * 0.45), w, Math.ceil(h * 0.55), true);
+        if (bottom) return bottom;
+        // 3. Quadrante inferior esquerdo (padrão NFC-e Brasil)
+        const bottomLeft = await tryCanvasRegion(0, Math.floor(h * 0.48), Math.ceil(w * 0.65), Math.ceil(h * 0.5), true);
+        if (bottomLeft) return bottomLeft;
       }
     } catch {}
     return "";
