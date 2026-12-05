@@ -1432,7 +1432,11 @@ function parseReceiptOcrText(ocrText: string) {
 
   let supplierName = "";
   for (const line of lines.slice(0, 8)) {
-    if (line.length >= 4 && !/SEM VALOR FISCAL|CNPJ|IE:|RUA|AV\.|NFC-e|DOCUMENTO/i.test(line) && /[A-Z]{3,}/.test(line)) {
+    if (
+      line.length >= 4 &&
+      !/SEM VALOR FISCAL|CNPJ|IE:|RUA|AV\.|NFC-e|DOCUMENTO|TOTAL|QTD|VALOR|PAGAMENTO|TRIBUTOS|2TD/i.test(line) &&
+      /[A-Z]{3,}/.test(line)
+    ) {
       supplierName = line.replace(/\s+/g, " ").trim();
       break;
     }

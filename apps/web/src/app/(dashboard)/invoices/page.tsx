@@ -479,6 +479,8 @@ export default function InvoicesPage() {
   const [manualItemCost, setManualItemCost] = useState("");
   const [manualItems, setManualItems] = useState<Array<{
     id: string;
+    productId?: string | null;
+    currentStock?: number | null;
     name: string;
     barcode: string | null;
     unit: string;
@@ -1727,8 +1729,9 @@ export default function InvoicesPage() {
                     const val = e.target.value;
                     setManualSearchQuery(val);
                     if (val.trim().length >= 2) {
-                      const res = await searchProducts(val.trim());
-                      setManualSearchResults(Array.isArray(res) ? res.slice(0, 6) : []);
+                      const res: any = await searchProducts(val.trim());
+                      const list = Array.isArray(res) ? res : Array.isArray(res?.products) ? res.products : [];
+                      setManualSearchResults(list.slice(0, 10));
                     } else {
                       setManualSearchResults([]);
                     }
@@ -1737,24 +1740,56 @@ export default function InvoicesPage() {
                   className="w-full pl-9 pr-3 py-2 bg-white border border-gray-200 rounded-xl text-xs font-medium outline-none focus:border-blue-500"
                 />
                 {manualSearchResults.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-20 max-h-48 overflow-y-auto">
+                  <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-20 max-h-60 overflow-y-auto">
                     {manualSearchResults.map((p: any) => (
                       <button
                         key={p.id}
                         type="button"
                         onClick={() => {
-                          setManualItemName(p.name);
-                          setManualItemBarcode(p.barcode || "");
-                          setManualItemUnit(p.unit || "UN");
-                          setManualItemCost(String(Number(p.cost || p.price || 0).toFixed(2)));
+                          const cost = Number(p.cost || p.price || 0);
+                          const unit = p.unit || "UN";
+                          const currentStock = Number(p.stock ?? 0);
+                          setManualItems((prev) => {
+                            const existingIdx = prev.findIndex((x) => x.productId === p.id);
+                            if (existingIdx >= 0) {
+                              return prev.map((x, idx) =>
+                                idx === existingIdx
+                                  ? {
+                                      ...x,
+                                      quantity: Number((x.quantity + 1).toFixed(3)),
+                                      totalCost: Number(((x.quantity + 1) * x.unitCost).toFixed(2)),
+                                    }
+                                  : x
+                              );
+                            }
+                            return [
+                              ...prev,
+                              {
+                                id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                                productId: p.id,
+                                currentStock,
+                                name: p.name,
+                                barcode: p.barcode || null,
+                                unit,
+                                quantity: 1,
+                                unitCost: cost,
+                                totalCost: Number(cost.toFixed(2)),
+                              },
+                            ];
+                          });
                           setManualSearchQuery("");
                           setManualSearchResults([]);
                         }}
-                        className="w-full text-left px-3 py-2 hover:bg-blue-50 text-xs flex items-center justify-between border-b border-gray-100 last:border-0 cursor-pointer"
+                        className="w-full text-left px-3 py-2.5 hover:bg-blue-50 text-xs flex items-center justify-between gap-2 border-b border-gray-100 last:border-0 cursor-pointer"
                       >
-                        <span className="font-bold text-gray-900">{p.name}</span>
-                        <span className="font-mono text-gray-500">
-                          {p.barcode || "S/EAN"} • Custo R$ {Number(p.cost || 0).toFixed(2)}
+                        <div className="min-w-0">
+                          <div className="font-bold text-gray-900 truncate">{p.name}</div>
+                          <div className="text-[11px] font-mono text-gray-500">
+                            {p.barcode || "S/EAN"} • Estoque atual: {Number(p.stock ?? 0)} {p.unit || "UN"}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
+                          R$ {Number(p.cost || p.price || 0).toFixed(2)}
                         </span>
                       </button>
                     ))}
@@ -1839,23 +1874,72 @@ export default function InvoicesPage() {
 
             {/* Itens adicionados */}
             {manualItems.length > 0 && (
-              <div className="border border-gray-200 rounded-xl overflow-hidden">
+              <div className="border border-gray-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase">
                     <tr>
-                      <th className="py-2.5 px-3">Item</th>
+                      <th className="py-2.5 px-3">Produto / Item</th>
+                      <th className="py-2.5 px-3 text-center">Estoque (Atual → Novo)</th>
                       <th className="py-2.5 px-3 text-right">Qtd</th>
-                      <th className="py-2.5 px-3 text-right">Custo Unit.</th>
+                      <th className="py-2.5 px-3 text-right">Custo Unit. (R$)</th>
                       <th className="py-2.5 px-3 text-right">Total</th>
                       <th className="py-2.5 px-3 text-right">Remover</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {manualItems.map((it) => (
-                      <tr key={it.id}>
-                        <td className="py-2 px-3 font-semibold text-gray-900">{it.name}</td>
-                        <td className="py-2 px-3 text-right font-mono">{it.quantity} {it.unit}</td>
-                        <td className="py-2 px-3 text-right font-mono">R$ {it.unitCost.toFixed(2)}</td>
+                      <tr key={it.id} className="hover:bg-gray-50/60">
+                        <td className="py-2 px-3 font-semibold text-gray-900">
+                          <div>{it.name}</div>
+                          {it.barcode && <div className="text-[10px] font-mono text-gray-400">{it.barcode}</div>}
+                        </td>
+                        <td className="py-2 px-3 text-center font-mono text-[11px]">
+                          {typeof it.currentStock === "number" ? (
+                            <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 px-2 py-0.5 rounded-md font-bold">
+                              {it.currentStock} → {Number((it.currentStock + it.quantity).toFixed(3))} {it.unit}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">Vincular na conferência</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0.001"
+                            value={it.quantity}
+                            onChange={(e) => {
+                              const q = Math.max(0, Number(e.target.value || 0));
+                              setManualItems((prev) =>
+                                prev.map((x) =>
+                                  x.id === it.id
+                                    ? { ...x, quantity: q, totalCost: Number((q * x.unitCost).toFixed(2)) }
+                                    : x
+                                )
+                              );
+                            }}
+                            className="w-20 px-2 py-1 text-right font-mono font-bold bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500"
+                          />
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={it.unitCost}
+                            onChange={(e) => {
+                              const c = Math.max(0, Number(e.target.value || 0));
+                              setManualItems((prev) =>
+                                prev.map((x) =>
+                                  x.id === it.id
+                                    ? { ...x, unitCost: c, totalCost: Number((x.quantity * c).toFixed(2)) }
+                                    : x
+                                )
+                              );
+                            }}
+                            className="w-24 px-2 py-1 text-right font-mono font-bold bg-white border border-gray-200 rounded-lg outline-none focus:border-blue-500"
+                          />
+                        </td>
                         <td className="py-2 px-3 text-right font-mono font-bold">R$ {it.totalCost.toFixed(2)}</td>
                         <td className="py-2 px-3 text-right">
                           <button
@@ -1882,7 +1966,7 @@ export default function InvoicesPage() {
               </div>
               <button
                 type="button"
-                disabled={!manualInvNum.trim() || !manualSupplierName.trim() || manualItems.length === 0}
+                disabled={manualItems.length === 0}
                 onClick={async () => {
                   setStep("parsing");
                   setErrorMsg("");
@@ -1892,7 +1976,19 @@ export default function InvoicesPage() {
                     )) as any;
 
                     const itemsWithMatch: ParsedItem[] = manualItems.map((it, idx) => {
-                      const match = matchResult?.matches?.find((m: any) => m.idx === idx)?.match;
+                      const match =
+                        matchResult?.matches?.find((m: any) => m.idx === idx)?.match ||
+                        (it.productId
+                          ? {
+                              id: it.productId,
+                              name: it.name,
+                              barcode: it.barcode,
+                              stock: it.currentStock ?? 0,
+                              cost: it.unitCost,
+                              price: it.unitCost,
+                              unit: it.unit,
+                            }
+                          : undefined);
                       return enrichItemWithUnitConversion(
                         {
                           productName: it.name,
@@ -1917,17 +2013,21 @@ export default function InvoicesPage() {
                       manualAccessKey.length === 44
                         ? manualAccessKey
                         : `MAN${Date.now()}`.padEnd(44, "0").slice(0, 44);
+                    const invNumFinal =
+                      manualInvNum.trim() || `AV-${new Date().toISOString().slice(5, 10).replace("-", "")}`;
+                    const supplierFinal =
+                      manualSupplierName.trim() || (manualMode === "PROPRIA" ? "Entrada Própria" : "Compra Avulsa / Cupom");
 
                     setParsed({
-                      invoiceNum: manualInvNum.trim(),
+                      invoiceNum: invNumFinal,
                       accessKey: accessKeyFinal,
                       issueDate: manualIssueDate || new Date().toISOString().slice(0, 10),
                       totalAmount: totalVal,
                       supplier: {
                         name:
                           manualMode === "PROPRIA"
-                            ? `[NOTA PRÓPRIA] ${manualSupplierName.trim()}`
-                            : manualSupplierName.trim(),
+                            ? `[NOTA PRÓPRIA] ${supplierFinal}`
+                            : supplierFinal,
                         cnpj: manualSupplierDoc.replace(/\D/g, ""),
                         ie: null,
                         uf: null,
