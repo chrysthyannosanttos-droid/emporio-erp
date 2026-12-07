@@ -358,6 +358,32 @@ export default function CashClosingsTreasuryPage() {
                 </div>
               </div>
 
+              {selectedClosing.salesList && selectedClosing.salesList.length > 0 && (
+                <div className="border border-gray-200 rounded-xl overflow-hidden">
+                  <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200 flex items-center justify-between">
+                    <span className="text-[11px] font-black text-gray-700 uppercase">
+                      Vendas do Caixa ({selectedClosing.salesList.length})
+                    </span>
+                    <span className="text-xs font-black font-mono text-emerald-700">
+                      Total Vendido: R$ {fmt(selectedClosing.totalSales)}
+                    </span>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                    {selectedClosing.salesList.map((s) => (
+                      <div key={s.id} className="px-4 py-2 text-xs flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono font-bold text-gray-800">#{s.id.slice(0, 8).toUpperCase()}</span>
+                          <span className="text-gray-400 mx-1.5">•</span>
+                          <span className="text-gray-500">{fmtDate(s.createdAt)}</span>
+                          <div className="text-[11px] text-gray-600">{s.paymentSummary}</div>
+                        </div>
+                        <span className="font-mono font-bold text-gray-900 shrink-0">R$ {fmt(s.total)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Breakdown Table by Payment Method */}
               <div>
                 <h4 className="text-xs font-black text-gray-800 uppercase tracking-wider mb-2">

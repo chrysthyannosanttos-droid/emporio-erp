@@ -31,6 +31,13 @@ export interface CashClosingData {
   auditedBy?: string;
   auditedAt?: string | Date;
   auditorNotes?: string;
+  salesCount?: number;
+  salesList?: Array<{
+    id: string;
+    createdAt: string;
+    total: number;
+    paymentSummary: string;
+  }>;
 }
 
 // In-memory persistent store fallback for instant reliability
@@ -98,6 +105,111 @@ if (!globalForClosings._cashClosingsStore) {
 
 export async function getCashClosings(): Promise<{ closings: CashClosingData[] }> {
   try {
+    const session = await getSession();
+    const companyId = session?.companyId;
+
+    if (companyId) {
+      const registers = await prisma.cashRegister.findMany({
+        where: { companyId },
+        include: {
+          operator: { select: { name: true } },
+          movements: true,
+          sales: {
+            where: { status: "COMPLETED" },
+            include: { payments: true },
+            orderBy: { createdAt: "desc" },
+          },
+        },
+        orderBy: { openingTime: "desc" },
+        take: 50,
+      });
+
+      const dbClosings: CashClosingData[] = registers.map((reg, index) => {
+        const initialBalance = Number(reg.initialValue || 0);
+        let expectedMoneySales = 0;
+        let expectedCard = 0;
+        let expectedPix = 0;
+        let totalSales = 0;
+
+        const salesList = reg.sales.map((s) => {
+          const sTotal = Number(s.total || 0);
+          totalSales += sTotal;
+          const labels: string[] = [];
+          s.payments.forEach((p) => {
+            const amt = Number(p.amount || 0);
+            const m = String(p.paymentMethod || "").toUpperCase();
+            if (m === "MONEY" || m === "CASH" || m.includes("DINHEIRO")) {
+              expectedMoneySales += amt;
+              labels.push(`Dinheiro R$ ${amt.toFixed(2)}`);
+            } else if (m.includes("DEBIT")) {
+              expectedCard += amt;
+              labels.push(`Débito R$ ${amt.toFixed(2)}`);
+            } else if (m.includes("CREDIT") && !m.includes("CREDIARIO")) {
+              expectedCard += amt;
+              labels.push(`Crédito R$ ${amt.toFixed(2)}`);
+            } else if (m.includes("PIX")) {
+              expectedPix += amt;
+              labels.push(`PIX R$ ${amt.toFixed(2)}`);
+            } else {
+              labels.push(`${m} R$ ${amt.toFixed(2)}`);
+            }
+          });
+          return {
+            id: s.id,
+            createdAt: s.createdAt.toISOString(),
+            total: sTotal,
+            paymentSummary: labels.join(" + ") || "N/I",
+          };
+        });
+
+        const totalWithdrawals = reg.movements
+          .filter((m) => m.type === "WITHDRAWAL" || m.type === "SANGRIA")
+          .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+        const totalSupplements = reg.movements
+          .filter((m) => m.type === "SUPPLEMENT" || m.type === "SUPRIMENTO")
+          .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+
+        const expectedMoney = Math.max(0, initialBalance + expectedMoneySales + totalSupplements - totalWithdrawals);
+        const totalExpected = reg.expectedValue !== null && reg.expectedValue !== undefined
+          ? Number(reg.expectedValue)
+          : expectedMoney + expectedCard + expectedPix;
+        const totalCounted = reg.finalValue !== null && reg.finalValue !== undefined
+          ? Number(reg.finalValue)
+          : totalExpected;
+        const totalDiff = reg.status === "OPEN" ? 0 : Number((totalCounted - totalExpected).toFixed(2));
+
+        return {
+          id: reg.id,
+          cashierNumber: registers.length - index,
+          operator: reg.operator?.name || "Operador",
+          openedAt: reg.openingTime.toISOString(),
+          closedAt: (reg.closingTime || reg.openingTime).toISOString(),
+          initialBalance,
+          totalSales: Number(totalSales.toFixed(2)),
+          totalWithdrawals,
+          totalSupplements,
+          expectedMoney,
+          countedMoney: expectedMoney,
+          diffMoney: 0,
+          expectedCard,
+          countedCard: expectedCard,
+          diffCard: 0,
+          expectedPix,
+          countedPix: expectedPix,
+          diffPix: 0,
+          totalExpected,
+          totalCounted,
+          totalDiff,
+          closingNote: reg.status === "OPEN" ? "Caixa atualmente aberto no PDV." : "",
+          status: reg.status === "OPEN" ? "PENDING" : Math.abs(totalDiff) > 0.05 ? "DIVERGENT" : "APPROVED",
+          salesCount: salesList.length,
+          salesList,
+        };
+      });
+
+      return { closings: dbClosings };
+    }
+
     return { closings: [...(globalForClosings._cashClosingsStore || [])] };
   } catch (error: any) {
     console.error("Erro ao carregar fechamentos de caixa:", error);

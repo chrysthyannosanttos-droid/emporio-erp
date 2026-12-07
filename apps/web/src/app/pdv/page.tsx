@@ -1269,6 +1269,18 @@ function PDVContainer() {
   const [newBrandInput, setNewBrandInput] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("MONEY");
   const [amountGiven, setAmountGiven] = useState("");
+  const [splitPayments, setSplitPayments] = useState<Array<{ id: string; method: string; label: string; amount: number }>>([]);
+  const [splitAmountInput, setSplitAmountInput] = useState("");
+  const splitPaidTotal = splitPayments.reduce((acc, p) => acc + p.amount, 0);
+  const remainingToPay = Math.max(0, Number((total - splitPaidTotal).toFixed(2)));
+  const PAYMENT_METHOD_LABELS: Record<string, string> = {
+    MONEY: "Dinheiro",
+    PIX: "PIX",
+    CREDIT_CARD: "Cartão Crédito",
+    DEBIT_CARD: "Cartão Débito",
+    VOUCHER: "Voucher",
+    CREDIARIO: "Crediário",
+  };
   const [lastSaleId, setLastSaleId] = useState("");
   const [lastReceiptData, setLastReceiptData] = useState<ReceiptData | null>(null);
   const [sharePhone, setSharePhone] = useState("");
@@ -2138,6 +2150,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
   const clearSale = useCallback(() => {
     setCart([]); setCartQtyDraft({}); setCartBrlMode({}); setDiscountInput("0"); setLinkedOrderId(null);
     setSelectedCustomer(null); setCpfInput(""); setCrediarioPin(""); setCrediarioError(""); setPaymentMethod("MONEY");
+    setSplitPayments([]); setSplitAmountInput("");
     setBarcodeInput(""); setErrorMessage(""); setAmountGiven("");
     checkoutIdempotencyKeyRef.current = genClientReqId();
     if (typeof window !== "undefined" && window.location.search) {
@@ -2272,10 +2285,23 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       }
     }
     const disc = parseFloat(discountInput) || 0;
+    const finalPayments: Array<{ paymentMethod: string; amount: number }> =
+      splitPayments.length > 0
+        ? [
+            ...splitPayments.map((p) => ({ paymentMethod: p.method, amount: p.amount })),
+            ...(remainingToPay > 0.009 ? [{ paymentMethod, amount: remainingToPay }] : []),
+          ]
+        : [{ paymentMethod, amount: total }];
+    const hasCrediario = finalPayments.some((p) => p.paymentMethod === "CREDIARIO");
     const saleGiven = parseFloat(amountGiven) || 0;
-    const saleChange = paymentMethod === "MONEY" && saleGiven >= total ? saleGiven - total : 0;
+    const saleChange =
+      splitPayments.length === 0 && paymentMethod === "MONEY" && saleGiven >= total
+        ? saleGiven - total
+        : splitPayments.length > 0 && splitPaidTotal > total
+          ? Number((splitPaidTotal - total).toFixed(2))
+          : 0;
 
-    if (paymentMethod === "CREDIARIO") {
+    if (hasCrediario) {
       if (!selectedCustomer || selectedCustomer.customerType !== "FUNCIONARIO") {
         setCrediarioError("Selecione um funcionário cadastrado (F8) para liberar o Crediário.");
         return;
@@ -2339,7 +2365,8 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
         try {
           res = await createSale({
             items: cart.map(i => ({ productId: i.id, quantity: i.quantity, unitPrice: i.price })),
-            paymentMethod,
+            paymentMethod: finalPayments[0]?.paymentMethod || paymentMethod,
+            payments: finalPayments,
             discount: disc,
             orderId: linkedOrderId || undefined,
             customerCpf: cpfInput || selectedCustomer?.document || undefined,
@@ -2383,7 +2410,18 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       if (res.success && res.saleId) {
         checkoutIdempotencyKeyRef.current = genClientReqId();
         if (session) {
-          setSession(prev => prev ? { ...prev, sales: [...prev.sales, { id: res.saleId, total, paymentMethod, at: new Date() }] } : prev);
+          setSession(prev => prev ? {
+            ...prev,
+            sales: [
+              ...prev.sales,
+              ...finalPayments.map((fp, idx) => ({
+                id: `${res.saleId}_${idx}`,
+                total: fp.amount,
+                paymentMethod: fp.paymentMethod,
+                at: new Date(),
+              })),
+            ],
+          } : prev);
         }
 
         const cashback = res.cashbackEarned || 0;
@@ -3840,7 +3878,8 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                       onClick={() => {
                         setPaymentMethod(p.key);
                         setCrediarioError("");
-                        if (p.key !== "MONEY") setAmountGiven(String(total));
+                        const targetAmt = splitPayments.length > 0 ? remainingToPay : total;
+                        if (p.key !== "MONEY") setAmountGiven(String(targetAmt));
                         if (p.key === "CREDIT_CARD" || p.key === "DEBIT_CARD" || p.key === "VOUCHER") {
                           setPosStep(getInitialPosStep());
                         }
@@ -3859,6 +3898,82 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                       <span className="text-[11px] leading-tight">{p.label}</span>
                     </button>
                   ))}
+              </div>
+
+              {/* Pagamento Dividido (Mais de uma forma de pagamento na mesma venda) */}
+              <div className="mt-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black text-slate-600 uppercase">
+                    Dividir / Adicionar ({PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod}):
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={splitAmountInput}
+                      onChange={e => setSplitAmountInput(e.target.value)}
+                      placeholder={remainingToPay.toFixed(2)}
+                      className="w-28 px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-right outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={remainingToPay <= 0}
+                      onClick={() => {
+                        const rawVal = parseFloat(splitAmountInput);
+                        const amt = Number((Number.isFinite(rawVal) && rawVal > 0 ? rawVal : remainingToPay).toFixed(2));
+                        if (amt <= 0) return;
+                        setSplitPayments(prev => [
+                          ...prev,
+                          {
+                            id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            method: paymentMethod,
+                            label: PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod,
+                            amount: amt,
+                          },
+                        ]);
+                        setSplitAmountInput("");
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      + Adicionar Parcela
+                    </button>
+                  </div>
+                </div>
+
+                {splitPayments.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-slate-200">
+                    <div className="flex flex-wrap gap-1.5">
+                      {splitPayments.map(sp => (
+                        <span
+                          key={sp.id}
+                          className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                        >
+                          {sp.label}: <strong className="font-mono">R$ {fmt(sp.amount)}</strong>
+                          <button
+                            type="button"
+                            onClick={() => setSplitPayments(prev => prev.filter(x => x.id !== sp.id))}
+                            className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-emerald-700">Pago: R$ {fmt(splitPaidTotal)}</span>
+                      {remainingToPay > 0 ? (
+                        <span className="text-amber-700">
+                          Restante ({PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod}): R$ {fmt(remainingToPay)}
+                        </span>
+                      ) : (
+                        <span className="text-emerald-700">
+                          Total coberto! {splitPaidTotal > total ? `Troco: R$ ${fmt(splitPaidTotal - total)}` : ""}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {selectedCustomer?.customerType !== "FUNCIONARIO" && (

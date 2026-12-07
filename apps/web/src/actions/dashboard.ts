@@ -641,11 +641,11 @@ export async function getDashboardOverview() {
         const amt = Number(p.amount || 0);
         const method = (p.paymentMethod || "").toUpperCase();
         payments.total += amt;
-        if (method.includes("DINHEIRO") || method === "CASH") {
+        if (method.includes("DINHEIRO") || method === "CASH" || method === "MONEY") {
           payments.dinheiro += amt;
-        } else if (method.includes("DEBITO") || method === "DEBIT") {
+        } else if (method.includes("DEBITO") || method.includes("DEBIT")) {
           payments.debito += amt;
-        } else if (method.includes("CREDITO") || method === "CREDIT") {
+        } else if (method.includes("CREDITO") || method.includes("CREDIT") && !method.includes("CREDIARIO")) {
           payments.credito += amt;
         } else if (method.includes("PIX")) {
           payments.pix += amt;

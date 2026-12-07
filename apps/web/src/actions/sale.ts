@@ -60,6 +60,7 @@ async function resolveCompanyAndUser() {
 export async function createSale(data: {
   items: { productId: string; quantity: number; unitPrice: number }[];
   paymentMethod: string;
+  payments?: { paymentMethod: string; amount: number }[];
   discount: number;
   orderId?: string;
   customerCpf?: string;
@@ -325,6 +326,22 @@ export async function createSale(data: {
         }
       }
 
+      const normalizedPayments =
+        Array.isArray(data.payments) && data.payments.length > 0
+          ? data.payments
+              .filter((p) => Number(p.amount) > 0)
+              .map((p) => ({
+                paymentMethod: p.paymentMethod,
+                amount: Number(Number(p.amount).toFixed(2)),
+              }))
+          : [{ paymentMethod: data.paymentMethod, amount: total }];
+
+      const openRegister = await tx.cashRegister.findFirst({
+        where: { companyId: company.id, status: "OPEN" },
+        orderBy: { openingTime: "desc" },
+        select: { id: true },
+      });
+
       // 1. Create the Sale
       const sale = await tx.sale.create({
         data: {
@@ -335,6 +352,7 @@ export async function createSale(data: {
           userId: user.id,
           customerId,
           companyId: company.id,
+          cashRegisterId: openRegister?.id || null,
           orderId: data.orderId || null,
           items: {
             create: data.items.map(item => ({
@@ -345,20 +363,23 @@ export async function createSale(data: {
             }))
           },
           payments: {
-            create: {
-              amount: total,
-              paymentMethod: data.paymentMethod,
-            }
+            create: normalizedPayments.map((p) => ({
+              amount: p.amount,
+              paymentMethod: p.paymentMethod,
+            }))
           }
         }
       });
 
       // 1b. Se for Crediário Funcionário, acumula saldo em aberto + gera título RECEIVABLE PENDING
-      if (data.paymentMethod === "CREDIARIO" && selectedCustomerRecord) {
+      const crediarioAmount = normalizedPayments
+        .filter((p) => p.paymentMethod === "CREDIARIO")
+        .reduce((acc, p) => acc + p.amount, 0);
+      if (crediarioAmount > 0 && selectedCustomerRecord) {
         await tx.customer.update({
           where: { id: selectedCustomerRecord.id },
           data: {
-            creditUsed: { increment: total },
+            creditUsed: { increment: crediarioAmount },
           },
         });
 
