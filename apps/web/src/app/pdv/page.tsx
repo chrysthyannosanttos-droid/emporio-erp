@@ -2285,6 +2285,23 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       }
     }
     const disc = parseFloat(discountInput) || 0;
+    const saleGiven = parseFloat(amountGiven);
+    const hasGiven = Number.isFinite(saleGiven) && saleGiven > 0;
+
+    // Regra 9: Troco apenas para Dinheiro
+    if (hasGiven && saleGiven > remainingToPay + 0.009 && paymentMethod !== "MONEY") {
+      alert("Apenas pagamento em Dinheiro permite valor maior que o restante (troco).");
+      return;
+    }
+
+    // Regra 12: Não permitir finalizar venda com saldo pendente
+    if (hasGiven && saleGiven < remainingToPay - 0.009) {
+      return;
+    }
+    if (!hasGiven && splitPayments.length > 0 && remainingToPay > 0.009) {
+      return;
+    }
+
     const finalPayments: Array<{ paymentMethod: string; amount: number }> =
       splitPayments.length > 0
         ? [
@@ -2293,13 +2310,10 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
           ]
         : [{ paymentMethod, amount: total }];
     const hasCrediario = finalPayments.some((p) => p.paymentMethod === "CREDIARIO");
-    const saleGiven = parseFloat(amountGiven) || 0;
     const saleChange =
-      splitPayments.length === 0 && paymentMethod === "MONEY" && saleGiven >= total
-        ? saleGiven - total
-        : splitPayments.length > 0 && splitPaidTotal > total
-          ? Number((splitPaidTotal - total).toFixed(2))
-          : 0;
+      paymentMethod === "MONEY" && hasGiven && saleGiven > remainingToPay
+        ? Number((saleGiven - remainingToPay).toFixed(2))
+        : 0;
 
     if (hasCrediario) {
       if (!selectedCustomer || selectedCustomer.customerType !== "FUNCIONARIO") {
@@ -3690,9 +3704,15 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       {/* ── Payment Modal ── */}
       {modal === "payment" && (() => {
         const typedAmt = parseFloat(amountGiven);
-        const isPartialAmt = Number.isFinite(typedAmt) && typedAmt > 0 && typedAmt < remainingToPay - 0.009;
+        const hasTyped = Number.isFinite(typedAmt) && typedAmt > 0;
+        const isPartialAmt = hasTyped && typedAmt < remainingToPay - 0.009;
+        const isOverNonMoney = hasTyped && typedAmt > remainingToPay + 0.009 && paymentMethod !== "MONEY";
+        const canConfirmSale =
+          !isPartialAmt &&
+          !isOverNonMoney &&
+          (remainingToPay <= 0.009 || !hasTyped || typedAmt >= remainingToPay - 0.009);
         const activeTroco =
-          paymentMethod === "MONEY" && Number.isFinite(typedAmt) && typedAmt >= remainingToPay
+          paymentMethod === "MONEY" && hasTyped && typedAmt > remainingToPay
             ? Math.max(0, Number((typedAmt - remainingToPay).toFixed(2)))
             : 0;
         const addPartialPayment = () => {
@@ -3708,7 +3728,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
               amount: amt,
             },
           ]);
-          setAmountGiven(nextRemaining > 0 ? String(nextRemaining) : "");
+          setAmountGiven(nextRemaining > 0 ? nextRemaining.toFixed(2) : "");
         };
         return (
         <ModalWrapper title="Pagamento da Venda" icon={<CreditCard size={18} />} onClose={() => { if (!isFinalizingRef.current) setModal(""); }}>
@@ -3717,7 +3737,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
             if (isFinalizingRef.current) return;
             if (isPartialAmt) {
               addPartialPayment();
-            } else {
+            } else if (canConfirmSale) {
               handleFinalizeSale();
             }
           }} className="p-4 space-y-3.5">
@@ -3908,8 +3928,9 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                       onClick={() => {
                         setPaymentMethod(p.key);
                         setCrediarioError("");
-                        const targetAmt = splitPayments.length > 0 ? remainingToPay : total;
-                        if (p.key !== "MONEY") setAmountGiven(String(targetAmt));
+                        if (splitPayments.length > 0 || p.key !== "MONEY") {
+                          setAmountGiven(remainingToPay.toFixed(2));
+                        }
                         if (p.key === "CREDIT_CARD" || p.key === "DEBIT_CARD" || p.key === "VOUCHER") {
                           setPosStep(getInitialPosStep());
                         }
@@ -3931,17 +3952,23 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
               </div>
 
               {splitPayments.length > 0 && (
-                <div className="mt-2.5 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
+                <div className="mt-2.5 p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2">
                   <div className="flex flex-wrap gap-1.5">
                     {splitPayments.map(sp => (
                       <span
                         key={sp.id}
-                        className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                        className="inline-flex items-center gap-1.5 bg-white border border-amber-200 text-gray-900 px-2.5 py-1 rounded-lg text-[11px] font-bold"
                       >
                         {sp.label}: <strong className="font-mono">R$ {fmt(sp.amount)}</strong>
                         <button
                           type="button"
-                          onClick={() => setSplitPayments(prev => prev.filter(x => x.id !== sp.id))}
+                          onClick={() => {
+                            const nextList = splitPayments.filter(x => x.id !== sp.id);
+                            const nextPaid = nextList.reduce((acc, item) => acc + item.amount, 0);
+                            const nextRem = Math.max(0, Number((total - nextPaid).toFixed(2)));
+                            setSplitPayments(nextList);
+                            setAmountGiven(nextRem > 0 ? nextRem.toFixed(2) : "");
+                          }}
                           className="text-rose-500 hover:text-rose-700 cursor-pointer"
                         >
                           <X size={12} />
@@ -3949,10 +3976,14 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                       </span>
                     ))}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-bold">
-                    <span className="text-emerald-700">Já pago: R$ {fmt(splitPaidTotal)}</span>
-                    <span className="text-amber-700">
-                      Falta pagar: R$ {fmt(remainingToPay)}
+                  <div className="text-[11px] font-bold text-amber-900 flex items-center justify-between gap-2">
+                    <span>
+                      {remainingToPay > 0.009
+                        ? "Pagamento parcial recebido. Escolha a próxima forma de pagamento para completar o valor da compra."
+                        : "Valor total da compra atingido. Pode confirmar a venda!"}
+                    </span>
+                    <span className="font-mono font-black shrink-0">
+                      Restante: R$ {fmt(remainingToPay)}
                     </span>
                   </div>
                 </div>
@@ -4273,6 +4304,27 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                   </div>
                 )}
 
+                {isOverNonMoney && (
+                  <div className="bg-rose-50 border border-rose-300 rounded-xl px-3.5 py-2 text-rose-800 text-xs font-bold">
+                    Apenas pagamento em Dinheiro permite valor maior que o restante (troco).
+                  </div>
+                )}
+
+                {isPartialAmt && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2">
+                    <span className="text-amber-900 text-[11px] font-bold">
+                      Valor parcial (Restante: R$ {fmt(remainingToPay - typedAmt)}). Confirme a parcela para escolher a próxima forma.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addPartialPayment}
+                      className="shrink-0 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-black cursor-pointer"
+                    >
+                      + Lançar R$ {fmt(typedAmt)}
+                    </button>
+                  </div>
+                )}
+
                 {activeTroco > 0 && (
                   <div className="bg-emerald-50 border border-emerald-300 rounded-xl px-3.5 py-2 flex justify-between items-center shadow-2xs">
                     <div className="flex items-center gap-2">
@@ -4300,13 +4352,10 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                 disabled={
                   isFinalizing ||
                   verifyingCrediario ||
+                  (!isPartialAmt && !canConfirmSale) ||
                   (paymentMethod === "CREDIARIO" && !crediarioPin.trim())
                 }
-                className={`flex-[2] text-white font-extrabold py-2.5 rounded-xl text-xs uppercase tracking-widest transition-all shadow-md disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 ${
-                  isPartialAmt
-                    ? "bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20"
-                    : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20"
-                }`}
+                className="flex-[2] bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 rounded-xl text-xs uppercase tracking-widest transition-all shadow-md shadow-emerald-600/20 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
               >
                 {isFinalizing ? (
                   <>
@@ -4321,7 +4370,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                 ) : isPartialAmt ? (
                   <>
                     <Plus size={16} />
-                    <span>Lançar R$ {fmt(typedAmt)} e Restante</span>
+                    <span>Registrar R$ {fmt(typedAmt)} e Continuar</span>
                   </>
                 ) : (
                   <>
