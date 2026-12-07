@@ -4,6 +4,37 @@ import { prisma } from "@emporio/database";
 import { getSession } from "@/lib/session";
 import { DEFAULT_PDV_PAYMENT_CONFIG, mergePdvPaymentConfig } from "@/lib/pdvPaymentConfig";
 
+export interface ClosedRegisterSummary {
+  id: string;
+  operatorName: string;
+  openedAt: string;
+  closedAt: string;
+  initialValue: number;
+  totalSales: number;
+  salesCount: number;
+  isExample?: boolean;
+  payments: {
+    dinheiro: number;
+    debito: number;
+    credito: number;
+    pix: number;
+    outros: number;
+  };
+  sales: Array<{
+    id: string;
+    createdAt: string;
+    total: number;
+    paymentSummary: string;
+    items: Array<{
+      name: string;
+      quantity: number;
+      unit: string;
+      unitPrice: number;
+      total: number;
+    }>;
+  }>;
+}
+
 export async function getStoreRanking(month: number, year: number) {
   try {
     const session = await getSession();
@@ -417,6 +448,7 @@ export async function getDashboardOverview() {
         },
         salesResultMode: "DAY" as "DAY" | "CASH_SESSION",
         sessionLabel: "",
+        closedRegisters: [] as ClosedRegisterSummary[],
       };
     }
 
@@ -475,8 +507,8 @@ export async function getDashboardOverview() {
           : `Último Caixa (${fmtBrDateTime(currentReg.openingTime)})`
         : "";
 
-    // Apenas 3 consultas simultâneas no banco ao invés de dezenas
-    const [salesList, ruptures, stores] = await Promise.all([
+    // Apenas consultas simultâneas no banco ao invés de dezenas
+    const [salesList, ruptures, stores, closedRegistersRaw] = await Promise.all([
       prisma.sale.findMany({
         where: {
           companyId,
@@ -494,6 +526,7 @@ export async function getDashboardOverview() {
                   price: true,
                   barcode: true,
                   sku: true,
+                  unit: true,
                   category: { select: { name: true } },
                 },
               },
@@ -517,6 +550,26 @@ export async function getDashboardOverview() {
       prisma.store.findMany({
         where: { companyId },
         orderBy: { createdAt: "asc" },
+      }),
+      prisma.cashRegister.findMany({
+        where: { companyId, status: "CLOSED" },
+        include: {
+          operator: { select: { name: true } },
+          sales: {
+            where: { status: "COMPLETED" },
+            include: {
+              payments: true,
+              items: {
+                include: {
+                  product: { select: { name: true, unit: true } },
+                },
+              },
+            },
+            orderBy: { createdAt: "desc" },
+          },
+        },
+        orderBy: { closingTime: "desc" },
+        take: 10,
       }),
     ]);
 
@@ -730,6 +783,81 @@ export async function getDashboardOverview() {
       month: aggregateTop(salesList.filter((s) => s.createdAt >= monthStart)),
     };
 
+    const closedRegisters: ClosedRegisterSummary[] = closedRegistersRaw.map((reg) => {
+      const regPayments = { dinheiro: 0, debito: 0, credito: 0, pix: 0, outros: 0 };
+      let totalSales = 0;
+
+      // Combina vendas já vinculadas por cashRegisterId com vendas sem cashRegisterId dentro do horário do turno
+      const byId = new Map<string, (typeof salesList)[number] | (typeof reg.sales)[number]>();
+      reg.sales.forEach((s) => byId.set(s.id, s));
+      salesList.forEach((s) => {
+        if (
+          s.cashRegisterId === reg.id ||
+          (!s.cashRegisterId &&
+            s.createdAt >= reg.openingTime &&
+            (!reg.closingTime || s.createdAt <= reg.closingTime))
+        ) {
+          if (!byId.has(s.id)) byId.set(s.id, s);
+        }
+      });
+      const combinedSales = Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+
+      const mappedSales = combinedSales.map((s) => {
+        const sTotal = Number(s.total || 0);
+        totalSales += sTotal;
+        const payParts: string[] = [];
+
+        s.payments.forEach((p) => {
+          const amt = Number(p.amount || 0);
+          const m = String(p.paymentMethod || "").toUpperCase();
+          if (m === "MONEY" || m === "CASH" || m.includes("DINHEIRO")) {
+            regPayments.dinheiro += amt;
+            payParts.push(`Dinheiro R$ ${amt.toFixed(2)}`);
+          } else if (m.includes("DEBIT")) {
+            regPayments.debito += amt;
+            payParts.push(`Débito R$ ${amt.toFixed(2)}`);
+          } else if (m.includes("CREDIT") && !m.includes("CREDIARIO")) {
+            regPayments.credito += amt;
+            payParts.push(`Crédito R$ ${amt.toFixed(2)}`);
+          } else if (m.includes("PIX")) {
+            regPayments.pix += amt;
+            payParts.push(`PIX R$ ${amt.toFixed(2)}`);
+          } else {
+            regPayments.outros += amt;
+            payParts.push(`${m} R$ ${amt.toFixed(2)}`);
+          }
+        });
+
+        return {
+          id: s.id,
+          createdAt: s.createdAt.toISOString(),
+          total: Number(sTotal.toFixed(2)),
+          paymentSummary: payParts.join(" + ") || "N/I",
+          items: s.items.map((it) => ({
+            name: it.product?.name || "Produto",
+            quantity: Number(it.quantity || 0),
+            unit: it.product?.unit || "UN",
+            unitPrice: Number(it.unitPrice || 0),
+            total: Number(it.total || 0),
+          })),
+        };
+      });
+
+      return {
+        id: reg.id,
+        operatorName: reg.operator?.name || "Operador",
+        openedAt: reg.openingTime.toISOString(),
+        closedAt: (reg.closingTime || reg.openingTime).toISOString(),
+        initialValue: Number(reg.initialValue || 0),
+        totalSales: Number(totalSales.toFixed(2)),
+        salesCount: mappedSales.length,
+        payments: regPayments,
+        sales: mappedSales,
+      };
+    });
+
     return {
       kpis: {
         faturamentoHoje,
@@ -757,6 +885,7 @@ export async function getDashboardOverview() {
       topProducts,
       salesResultMode,
       sessionLabel,
+      closedRegisters,
     };
   } catch (err: any) {
     console.error("Error in getDashboardOverview:", err);
@@ -798,6 +927,7 @@ export async function getDashboardOverview() {
       },
       salesResultMode: "DAY" as "DAY" | "CASH_SESSION",
       sessionLabel: "",
+      closedRegisters: [] as ClosedRegisterSummary[],
     };
   }
 }

@@ -15,6 +15,7 @@ import { getProductionOrders } from "@/actions/productionOrder";
 import { DistributorDashboard } from "./_components/DistributorDashboard";
 import { FactoryDashboard } from "./_components/FactoryDashboard";
 import { TopProductsCard } from "./_components/TopProductsCard";
+import { ClosedRegistersCard } from "./_components/ClosedRegistersCard";
 import { KpiCardsSection } from "./_components/KpiCardsSection";
 
 export default async function Dashboard() {
@@ -251,40 +252,44 @@ export default async function Dashboard() {
           </div>
         </div>
 
-        {/* Performance das Lojas */}
-        <div className="bg-white border border-gray-200 rounded-2xl p-5 flex flex-col justify-between shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <Store size={16} className="text-blue-600" />
-              <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider">PERFORMANCE DAS LOJAS</h3>
-            </div>
-            <a href="/reports" className="text-xs font-bold text-blue-600 hover:text-blue-700">Ver todos</a>
-          </div>
-
-          <div className="space-y-3.5 flex-1 flex flex-col justify-center">
-            {storesPerformance.length === 0 ? (
-              <div className="py-8 text-center text-gray-400 flex flex-col items-center justify-center">
-                <Store size={32} className="text-gray-300 mb-2 stroke-[1.5]" />
-                <p className="text-xs font-bold text-gray-700">Empório Agrobélem - Matriz</p>
-                <p className="text-[10px] text-gray-400 mt-0.5">R$ 0,00 faturados hoje</p>
+        {/* Caixas Fechados (apenas clientes com apuração por Caixa/Turno, ex: Altas Horas) ou Performance das Lojas */}
+        {salesResultMode === "CASH_SESSION" ? (
+          <ClosedRegistersCard registers={overview.closedRegisters || []} />
+        ) : (
+          <div className="bg-white border border-gray-200 rounded-2xl p-5 flex flex-col justify-between shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <Store size={16} className="text-blue-600" />
+                <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wider">PERFORMANCE DAS LOJAS</h3>
               </div>
-            ) : (
-              storesPerformance.map((s, idx) => (
-                <div key={idx} className="space-y-1">
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-semibold text-gray-700 truncate max-w-[140px]">{s.name}</span>
-                    <span className="font-mono font-bold text-gray-900">
-                      {s.val} <span className="text-[10px] font-bold text-green-600 ml-1">{s.pct}</span>
-                    </span>
-                  </div>
-                  <div className="h-2 w-full bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full bg-blue-600 rounded-full" style={{ width: s.width }} />
-                  </div>
+              <a href="/reports" className="text-xs font-bold text-blue-600 hover:text-blue-700">Ver todos</a>
+            </div>
+
+            <div className="space-y-3.5 flex-1 flex flex-col justify-center">
+              {storesPerformance.length === 0 ? (
+                <div className="py-8 text-center text-gray-400 flex flex-col items-center justify-center">
+                  <Store size={32} className="text-gray-300 mb-2 stroke-[1.5]" />
+                  <p className="text-xs font-bold text-gray-700">Empório Agrobélem - Matriz</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">R$ 0,00 faturados hoje</p>
                 </div>
-              ))
-            )}
+              ) : (
+                storesPerformance.map((s, idx) => (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-semibold text-gray-700 truncate max-w-[140px]">{s.name}</span>
+                      <span className="font-mono font-bold text-gray-900">
+                        {s.val} <span className="text-[10px] font-bold text-green-600 ml-1">{s.pct}</span>
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-gray-100 rounded-full overflow-hidden">
+                      <div className="h-full bg-blue-600 rounded-full" style={{ width: s.width }} />
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Top Produtos Mais Vendidos com filtro Dia / Semana / Mês */}
         <TopProductsCard data={topProducts} />

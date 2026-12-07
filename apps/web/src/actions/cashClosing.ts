@@ -124,6 +124,22 @@ export async function getCashClosings(): Promise<{ closings: CashClosingData[] }
         take: 50,
       });
 
+      const oldestOpening = registers.length > 0
+        ? registers.reduce((min, r) => (r.openingTime < min ? r.openingTime : min), registers[0].openingTime)
+        : new Date();
+      const unlinkedSales = registers.length > 0
+        ? await prisma.sale.findMany({
+            where: {
+              companyId,
+              status: "COMPLETED",
+              cashRegisterId: null,
+              createdAt: { gte: oldestOpening },
+            },
+            include: { payments: true },
+            orderBy: { createdAt: "desc" },
+          })
+        : [];
+
       const dbClosings: CashClosingData[] = registers.map((reg, index) => {
         const initialBalance = Number(reg.initialValue || 0);
         let expectedMoneySales = 0;
@@ -131,7 +147,17 @@ export async function getCashClosings(): Promise<{ closings: CashClosingData[] }
         let expectedPix = 0;
         let totalSales = 0;
 
-        const salesList = reg.sales.map((s) => {
+        const matchingUnlinked = unlinkedSales.filter(
+          (s) => s.createdAt >= reg.openingTime && (!reg.closingTime || s.createdAt <= reg.closingTime)
+        );
+        const byId = new Map<string, (typeof reg.sales)[number]>();
+        reg.sales.forEach((s) => byId.set(s.id, s));
+        matchingUnlinked.forEach((s) => { if (!byId.has(s.id)) byId.set(s.id, s); });
+        const combinedSales = Array.from(byId.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+
+        const salesList = combinedSales.map((s) => {
           const sTotal = Number(s.total || 0);
           totalSales += sTotal;
           const labels: string[] = [];
