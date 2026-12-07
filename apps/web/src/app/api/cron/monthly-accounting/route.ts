@@ -141,9 +141,19 @@ export async function GET(req: NextRequest) {
       const zipEntries: ZipEntryInput[] = [];
       const invCsvLines = ["Numero;Serie;Tipo;Status;Data Emissao;Chave de Acesso (44 digitos);Valor (R$)"];
 
+      const usedSaleIds = new Set<string>();
       for (const inv of invoices) {
         const invMs = new Date(inv.createdAt).getTime();
-        const matchedSale = sales.find((s) => Math.abs(new Date(s.createdAt).getTime() - invMs) <= 5000);
+        const matchedSale =
+          sales.find((s) => s.invoiceId === inv.id) ||
+          (inv.orderId ? sales.find((s) => s.orderId === inv.orderId) : undefined) ||
+          sales.find(
+            (s) =>
+              !s.invoiceId &&
+              !usedSaleIds.has(s.id) &&
+              Math.abs(new Date(s.createdAt).getTime() - invMs) <= 300000
+          );
+        if (matchedSale) usedSaleIds.add(matchedSale.id);
         const totalVal = matchedSale ? Number(matchedSale.total) : 0;
         const itemsList = matchedSale?.items || [];
         const key = inv.accessKey || `${cnpjClean}65001${String(inv.number || "0").padStart(9, "0")}1000000000`;

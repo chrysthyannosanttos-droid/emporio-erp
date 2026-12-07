@@ -77,7 +77,11 @@ export async function generateSpedAndXmlData(competencia: string) {
 
     if (invoices.length > 0) {
       for (const inv of invoices) {
-        const val = Number((inv as any).total || 0);
+        const matchedSale =
+          sales.find((s) => s.invoiceId === inv.id) ||
+          (inv.orderId ? sales.find((s) => s.orderId === inv.orderId) : undefined) ||
+          sales.find((s) => Math.abs(new Date(s.createdAt).getTime() - new Date(inv.createdAt).getTime()) <= 300000);
+        const val = matchedSale ? Number(matchedSale.total || 0) : Number((inv as any).total || 0);
         totalFiscal += val;
         const valStr = val.toFixed(2).replace(".", ",");
         const dtStr = fmtDateSped(new Date(inv.createdAt));
@@ -138,7 +142,13 @@ export async function generateSpedAndXmlData(competencia: string) {
     const xmlDocs = (invoices.length > 0 ? invoices : sales.slice(0, 20)).map((doc: any, idx: number) => {
       const key = doc.accessKey || `352610${cnpj}65001000000${String(idx + 1).padStart(3, "0")}1000001000`;
       const num = doc.number || String(idx + 1);
-      const val = Number(doc.total || 0).toFixed(2);
+      const matchedSale =
+        doc.total !== undefined
+          ? null
+          : sales.find((s) => s.invoiceId === doc.id) ||
+            (doc.orderId ? sales.find((s) => s.orderId === doc.orderId) : undefined) ||
+            sales.find((s) => Math.abs(new Date(s.createdAt).getTime() - new Date(doc.createdAt).getTime()) <= 300000);
+      const val = Number(doc.total ?? matchedSale?.total ?? 0).toFixed(2);
       const dt = new Date(doc.createdAt || new Date()).toISOString();
       return `  <NFeProc versao="4.00" chave="NFe${key}">
     <NFe>
