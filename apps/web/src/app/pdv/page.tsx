@@ -3688,9 +3688,39 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       ══════════════════════════════════════ */}
 
       {/* ── Payment Modal ── */}
-      {modal === "payment" && (
+      {modal === "payment" && (() => {
+        const typedAmt = parseFloat(amountGiven);
+        const isPartialAmt = Number.isFinite(typedAmt) && typedAmt > 0 && typedAmt < remainingToPay - 0.009;
+        const activeTroco =
+          paymentMethod === "MONEY" && Number.isFinite(typedAmt) && typedAmt >= remainingToPay
+            ? Math.max(0, Number((typedAmt - remainingToPay).toFixed(2)))
+            : 0;
+        const addPartialPayment = () => {
+          if (!isPartialAmt) return;
+          const amt = Number(typedAmt.toFixed(2));
+          const nextRemaining = Math.max(0, Number((remainingToPay - amt).toFixed(2)));
+          setSplitPayments(prev => [
+            ...prev,
+            {
+              id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              method: paymentMethod,
+              label: PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod,
+              amount: amt,
+            },
+          ]);
+          setAmountGiven(nextRemaining > 0 ? String(nextRemaining) : "");
+        };
+        return (
         <ModalWrapper title="Pagamento da Venda" icon={<CreditCard size={18} />} onClose={() => { if (!isFinalizingRef.current) setModal(""); }}>
-          <form onSubmit={e => { e.preventDefault(); if (!isFinalizingRef.current && !(paymentMethod === "MONEY" && parseFloat(amountGiven) < total && amountGiven !== "")) handleFinalizeSale(); }} className="p-4 space-y-3.5">
+          <form onSubmit={e => {
+            e.preventDefault();
+            if (isFinalizingRef.current) return;
+            if (isPartialAmt) {
+              addPartialPayment();
+            } else {
+              handleFinalizeSale();
+            }
+          }} className="p-4 space-y-3.5">
             {/* Total Banner */}
             <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 rounded-xl p-3.5 text-white shadow-md flex items-center justify-between">
               <div>
@@ -3900,81 +3930,33 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                   ))}
               </div>
 
-              {/* Pagamento Dividido (Mais de uma forma de pagamento na mesma venda) */}
-              <div className="mt-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-black text-slate-600 uppercase">
-                    Dividir / Adicionar ({PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod}):
-                  </span>
-                  <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      value={splitAmountInput}
-                      onChange={e => setSplitAmountInput(e.target.value)}
-                      placeholder={remainingToPay.toFixed(2)}
-                      className="w-28 px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-right outline-none focus:border-blue-500"
-                    />
-                    <button
-                      type="button"
-                      disabled={remainingToPay <= 0}
-                      onClick={() => {
-                        const rawVal = parseFloat(splitAmountInput);
-                        const amt = Number((Number.isFinite(rawVal) && rawVal > 0 ? rawVal : remainingToPay).toFixed(2));
-                        if (amt <= 0) return;
-                        setSplitPayments(prev => [
-                          ...prev,
-                          {
-                            id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                            method: paymentMethod,
-                            label: PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod,
-                            amount: amt,
-                          },
-                        ]);
-                        setSplitAmountInput("");
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
-                    >
-                      + Adicionar Parcela
-                    </button>
+              {splitPayments.length > 0 && (
+                <div className="mt-2.5 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {splitPayments.map(sp => (
+                      <span
+                        key={sp.id}
+                        className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                      >
+                        {sp.label}: <strong className="font-mono">R$ {fmt(sp.amount)}</strong>
+                        <button
+                          type="button"
+                          onClick={() => setSplitPayments(prev => prev.filter(x => x.id !== sp.id))}
+                          className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <span className="text-emerald-700">Já pago: R$ {fmt(splitPaidTotal)}</span>
+                    <span className="text-amber-700">
+                      Falta pagar: R$ {fmt(remainingToPay)}
+                    </span>
                   </div>
                 </div>
-
-                {splitPayments.length > 0 && (
-                  <div className="space-y-1.5 pt-1 border-t border-slate-200">
-                    <div className="flex flex-wrap gap-1.5">
-                      {splitPayments.map(sp => (
-                        <span
-                          key={sp.id}
-                          className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 px-2.5 py-1 rounded-lg text-[11px] font-bold"
-                        >
-                          {sp.label}: <strong className="font-mono">R$ {fmt(sp.amount)}</strong>
-                          <button
-                            type="button"
-                            onClick={() => setSplitPayments(prev => prev.filter(x => x.id !== sp.id))}
-                            className="text-rose-500 hover:text-rose-700 cursor-pointer"
-                          >
-                            <X size={12} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="text-emerald-700">Pago: R$ {fmt(splitPaidTotal)}</span>
-                      {remainingToPay > 0 ? (
-                        <span className="text-amber-700">
-                          Restante ({PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod}): R$ {fmt(remainingToPay)}
-                        </span>
-                      ) : (
-                        <span className="text-emerald-700">
-                          Total coberto! {splitPaidTotal > total ? `Troco: R$ ${fmt(splitPaidTotal - total)}` : ""}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+              )}
 
               {selectedCustomer?.customerType !== "FUNCIONARIO" && (
                 <button
@@ -4238,16 +4220,22 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                 </div>
               )}
 
-            {/* Dinheiro Input & Quick Values */}
-            {paymentMethod === "MONEY" && (
+            {/* Valor (Dinheiro ou Parcela de qualquer meio) */}
+            {paymentMethod !== "CREDIARIO" && (
               <div className="space-y-2 animate-in fade-in slide-in-from-top-2 duration-150">
                 <div className="flex justify-between items-center">
-                  <span className="text-gray-800 text-[11px] font-black uppercase tracking-wider">Valor Recebido</span>
-                  {parseFloat(amountGiven) >= total && total > 0 && (
+                  <span className="text-gray-800 text-[11px] font-black uppercase tracking-wider">
+                    {paymentMethod === "MONEY" ? "Valor Recebido" : `Valor em ${PAYMENT_METHOD_LABELS[paymentMethod] || paymentMethod}`}
+                  </span>
+                  {activeTroco > 0 ? (
                     <span className="text-emerald-700 text-xs font-black font-mono">
-                      Troco: R$ {fmt(troco)}
+                      Troco: R$ {fmt(activeTroco)}
                     </span>
-                  )}
+                  ) : isPartialAmt ? (
+                    <span className="text-indigo-700 text-xs font-black font-mono">
+                      Falta depois: R$ {fmt(remainingToPay - typedAmt)}
+                    </span>
+                  ) : null}
                 </div>
 
                 <div className="relative">
@@ -4257,40 +4245,41 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                     value={amountGiven}
                     onChange={e => setAmountGiven(e.target.value)}
                     className="w-full bg-white border-2 border-gray-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 text-gray-900 font-mono font-black text-2xl text-right pl-10 pr-3 py-2 rounded-xl outline-none shadow-2xs transition-all"
-                    placeholder="0,00"
+                    placeholder={remainingToPay.toFixed(2)}
                     autoFocus
                     step="0.01"
                   />
                 </div>
 
-                {/* Quick cash pills */}
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setAmountGiven(String(total))}
-                    className="flex-1 py-1 px-1 bg-gray-100 hover:bg-gray-200 text-gray-800 text-[11px] font-bold rounded-lg border border-gray-200 transition-colors"
-                  >
-                    Exato
-                  </button>
-                  {[10, 20, 50, 100].map(val => (
+                {paymentMethod === "MONEY" && (
+                  <div className="flex gap-1.5">
                     <button
-                      key={val}
                       type="button"
-                      onClick={() => setAmountGiven(String(val))}
-                      className="flex-1 py-1 px-1 bg-gray-100 hover:bg-gray-200 text-gray-800 text-[11px] font-bold rounded-lg border border-gray-200 transition-colors"
+                      onClick={() => setAmountGiven(String(remainingToPay))}
+                      className="flex-1 py-1 px-1 bg-gray-100 hover:bg-gray-200 text-gray-800 text-[11px] font-bold rounded-lg border border-gray-200 transition-colors cursor-pointer"
                     >
-                      R$ {val}
+                      Exato
                     </button>
-                  ))}
-                </div>
+                    {[10, 20, 50, 100].map(val => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setAmountGiven(String(val))}
+                        className="flex-1 py-1 px-1 bg-gray-100 hover:bg-gray-200 text-gray-800 text-[11px] font-bold rounded-lg border border-gray-200 transition-colors cursor-pointer"
+                      >
+                        R$ {val}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-                {parseFloat(amountGiven) >= total && total > 0 && (
+                {activeTroco > 0 && (
                   <div className="bg-emerald-50 border border-emerald-300 rounded-xl px-3.5 py-2 flex justify-between items-center shadow-2xs">
                     <div className="flex items-center gap-2">
                       <Banknote size={18} className="text-emerald-600 shrink-0" />
                       <span className="text-emerald-900 text-xs font-black uppercase tracking-wider">Troco a Devolver</span>
                     </div>
-                    <span className="text-emerald-700 font-black text-xl font-mono">R$ {fmt(troco)}</span>
+                    <span className="text-emerald-700 font-black text-xl font-mono">R$ {fmt(activeTroco)}</span>
                   </div>
                 )}
               </div>
@@ -4311,10 +4300,13 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                 disabled={
                   isFinalizing ||
                   verifyingCrediario ||
-                  (paymentMethod === "MONEY" && parseFloat(amountGiven) < total && amountGiven !== "") ||
                   (paymentMethod === "CREDIARIO" && !crediarioPin.trim())
                 }
-                className="flex-[2] bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 rounded-xl text-xs uppercase tracking-widest transition-all shadow-md shadow-emerald-600/20 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                className={`flex-[2] text-white font-extrabold py-2.5 rounded-xl text-xs uppercase tracking-widest transition-all shadow-md disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 ${
+                  isPartialAmt
+                    ? "bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20"
+                    : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20"
+                }`}
               >
                 {isFinalizing ? (
                   <>
@@ -4326,6 +4318,11 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                     <Loader2 size={16} className="animate-spin" />
                     <span>Validando PIN...</span>
                   </>
+                ) : isPartialAmt ? (
+                  <>
+                    <Plus size={16} />
+                    <span>Lançar R$ {fmt(typedAmt)} e Restante</span>
+                  </>
                 ) : (
                   <>
                     <Check size={16} />
@@ -4336,7 +4333,8 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
             </div>
           </form>
         </ModalWrapper>
-      )}
+        );
+      })()}
 
       {/* ── Success Modal (com envio de Cupom por WhatsApp / SMS / Email / Link Digital) ── */}
       {modal === "success" && (
