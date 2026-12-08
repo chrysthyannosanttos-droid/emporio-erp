@@ -239,7 +239,19 @@ export async function listSalesAdmin(filters?: {
     if (filters?.paymentMethod && filters.paymentMethod !== "ALL") {
       const target = filters.paymentMethod.toUpperCase();
       sales = sales.filter((s) =>
-        s.payments.some((p) => p.paymentMethod.toUpperCase().includes(target))
+        s.payments.some((p) => {
+          const pm = p.paymentMethod.toUpperCase();
+          if (target === "DINHEIRO") {
+            return pm === "MONEY" || pm === "CASH" || pm.includes("DINHEIRO");
+          }
+          if (target === "CREDIT") {
+            return (pm.includes("CREDIT") || pm.includes("CREDITO")) && !pm.includes("CREDIARIO");
+          }
+          if (target === "DEBIT") {
+            return pm.includes("DEBIT") || pm.includes("DEBITO");
+          }
+          return pm.includes(target);
+        })
       );
     }
 

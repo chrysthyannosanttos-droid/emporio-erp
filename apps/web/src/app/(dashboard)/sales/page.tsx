@@ -54,8 +54,12 @@ export default function SalesManagementPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [paymentFilter, setPaymentFilter] = useState("ALL");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [startDate, setStartDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+  );
+  const [endDate, setEndDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+  );
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const [editingSale, setEditingSale] = useState<SaleAdminRecord | null>(null);
@@ -91,7 +95,7 @@ export default function SalesManagementPage() {
       paymentMethod: paymentFilter,
       startDate: startDate || undefined,
       endDate: endDate || undefined,
-      take: 200,
+      take: startDate || endDate ? 1000 : 200,
     });
     if (res.success) {
       const nextSales = res.sales || [];
