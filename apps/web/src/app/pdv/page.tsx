@@ -650,13 +650,13 @@ function SelectCashierScreen({ onSelect, autoCaixa }: { onSelect: (session: Cash
         <div className="flex items-center gap-3 sm:gap-4">
           <CybertechBrand size="sm" />
           <span className="hidden sm:inline text-gray-400 text-sm border-l border-gray-200 pl-3 font-medium">Abertura de Turno / Caixa</span>
-          <Link
+          <a
             href="/"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition-colors"
           >
             <ArrowLeft size={14} />
             <span>Voltar ao Sistema</span>
-          </Link>
+          </a>
         </div>
         <div className="text-right">
           <div className="text-gray-800 text-lg sm:text-2xl font-black tracking-tight" suppressHydrationWarning>
@@ -2770,7 +2770,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                 if (document.fullscreenElement) {
                   document.exitFullscreen().catch(() => {});
                 }
-                router.push("/");
+                window.location.href = "/";
               }}
               className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
               title="Voltar ao Painel do Sistema (ERP)"

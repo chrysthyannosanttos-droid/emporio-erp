@@ -649,7 +649,20 @@ export default function SalesManagementPage() {
                         </td>
                         <td className="px-4 py-3">
                           <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-bold">
-                            {sale.paymentMethod}
+                            {String(sale.paymentMethod || "")
+                              .split("+")
+                              .map((part) => {
+                                const m = part.trim().toUpperCase();
+                                if (m === "MONEY" || m === "CASH" || m === "DINHEIRO") return "Dinheiro";
+                                if (m === "DEBIT_CARD" || m === "DEBIT" || m === "DEBITO") return "Cartão Débito";
+                                if (m === "CREDIT_CARD" || m === "CREDIT" || m === "CREDITO") return "Cartão Crédito";
+                                if (m === "PIX") return "PIX";
+                                if (m === "VOUCHER") return "Voucher";
+                                if (m === "CREDIARIO") return "Crediário";
+                                if (m === "BOLETO") return "Boleto";
+                                return part.trim();
+                              })
+                              .join(" + ")}
                           </span>
                         </td>
                         <td className="px-4 py-3">

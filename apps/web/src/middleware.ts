@@ -59,12 +59,11 @@ export async function middleware(request: NextRequest) {
     return passNext();
   }
 
-  // === Rota do Tenant: exige companyId e não pode ser Master (exceto para rotas de PDV e PDV Mobile) ===
-  if (session.isSuperAdmin) {
+  // === Rota do Tenant: exige companyId; SuperAdmin sem empresa ativa vai pro /master ===
+  if (session.isSuperAdmin && !session.companyId) {
     if (pathname.startsWith("/pdv")) {
       return passNext();
     }
-    // Super admins não podem acessar outras rotas administrativas de tenant — manda pro master
     return NextResponse.redirect(new URL("/master", request.url));
   }
 

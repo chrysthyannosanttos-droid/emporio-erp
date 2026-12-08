@@ -18,7 +18,7 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
-  if (session.isSuperAdmin) {
+  if (session.isSuperAdmin && !session.companyId) {
     redirect("/master");
   }
 
