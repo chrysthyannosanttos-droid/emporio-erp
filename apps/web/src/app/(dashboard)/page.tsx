@@ -17,6 +17,7 @@ import { FactoryDashboard } from "./_components/FactoryDashboard";
 import { TopProductsCard } from "./_components/TopProductsCard";
 import { ClosedRegistersCard } from "./_components/ClosedRegistersCard";
 import { KpiCardsSection } from "./_components/KpiCardsSection";
+import { DashboardAutoRefresh } from "./_components/DashboardAutoRefresh";
 
 export default async function Dashboard() {
   const { operationTypes } = await getCompanyModulesConfig();
@@ -65,6 +66,7 @@ export default async function Dashboard() {
 
   return (
     <div className="space-y-5 text-gray-800 font-sans pb-16">
+      <DashboardAutoRefresh intervalMs={15000} />
 
       {salesResultMode === "CASH_SESSION" && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-xl px-4 py-2.5 text-xs font-bold">

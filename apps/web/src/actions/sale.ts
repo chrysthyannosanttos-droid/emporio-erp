@@ -127,7 +127,7 @@ export async function createSale(data: {
       let rules: any = null;
       try {
         rules = camp.rules ? JSON.parse(camp.rules) : null;
-      } catch (_) {}
+      } catch (_) { }
 
       if (!rules) continue;
 
@@ -196,7 +196,7 @@ export async function createSale(data: {
 
           units.sort((a, b) => a - b);
           const freeCount = Math.floor(units.length / rules.buyQty) * (rules.buyQty - rules.payQty);
-          
+
           for (let k = 0; k < freeCount; k++) {
             promoDiscountApplied += units[k];
           }
@@ -223,7 +223,7 @@ export async function createSale(data: {
 
             units.sort((a, b) => a - b);
             const freeCount = Math.floor(units.length / rules.buyQty) * (rules.buyQty - rules.payQty);
-            
+
             for (let k = 0; k < freeCount; k++) {
               promoDiscountApplied += units[k];
             }
@@ -329,11 +329,11 @@ export async function createSale(data: {
       const normalizedPayments =
         Array.isArray(data.payments) && data.payments.length > 0
           ? data.payments
-              .filter((p) => Number(p.amount) > 0)
-              .map((p) => ({
-                paymentMethod: p.paymentMethod,
-                amount: Number(Number(p.amount).toFixed(2)),
-              }))
+            .filter((p) => Number(p.amount) > 0)
+            .map((p) => ({
+              paymentMethod: p.paymentMethod,
+              amount: Number(Number(p.amount).toFixed(2)),
+            }))
           : [{ paymentMethod: data.paymentMethod, amount: total }];
 
       const openRegister = await tx.cashRegister.findFirst({
@@ -392,9 +392,8 @@ export async function createSale(data: {
             companyId: company.id,
             type: "RECEIVABLE",
             category: "Crediário Funcionários",
-            description: `Crediário Funcionário — Cupom #${sale.id.slice(0, 8).toUpperCase()}${
-              data.creditAuthorizedBy ? ` (Aut: ${data.creditAuthorizedBy})` : ""
-            }`,
+            description: `Crediário Funcionário — Cupom #${sale.id.slice(0, 8).toUpperCase()}${data.creditAuthorizedBy ? ` (Aut: ${data.creditAuthorizedBy})` : ""
+              }`,
             amount: total,
             paymentMethod: "CREDIARIO",
             dueDate: due,
@@ -530,8 +529,9 @@ export async function createSale(data: {
           };
         }
       }
-    } catch {}
+    } catch { }
 
+    revalidatePath("/");
     revalidatePath("/stock");
     revalidatePath("/telesales");
     revalidatePath("/pdv");
@@ -591,9 +591,9 @@ export async function getRecentSalesForAdjustment(limit = 25) {
     const invoiceIds = sales.map(s => s.invoiceId).filter(Boolean) as string[];
     const invoices = invoiceIds.length > 0
       ? await prisma.invoice.findMany({
-          where: { id: { in: invoiceIds } },
-          select: { id: true, number: true, series: true, accessKey: true, status: true, type: true }
-        })
+        where: { id: { in: invoiceIds } },
+        select: { id: true, number: true, series: true, accessKey: true, status: true, type: true }
+      })
       : [];
     const invoiceMap = new Map(invoices.map(inv => [inv.id, inv]));
 

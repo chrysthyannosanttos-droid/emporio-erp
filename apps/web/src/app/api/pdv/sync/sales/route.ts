@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { prisma } from "@emporio/database";
 import { adjustProductStockWithParent } from "@/lib/stockDeduction";
 
@@ -26,10 +27,15 @@ export async function POST(req: Request) {
 
     const syncedIds: string[] = [];
 
-    // Busca um usuário padrão da empresa caso o operador não tenha ID de usuário no banco
-    const defaultUser = await prisma.user.findFirst({
-      where: { companyId },
-    });
+    // Busca um usuário padrão da empresa e caixa aberto atual
+    const [defaultUser, openRegister] = await Promise.all([
+      prisma.user.findFirst({ where: { companyId } }),
+      prisma.cashRegister.findFirst({
+        where: { companyId, status: "OPEN" },
+        orderBy: { openingTime: "desc" },
+        select: { id: true },
+      }),
+    ]);
     const fallbackUserId = defaultUser?.id || terminalId;
 
     for (const sale of sales) {
@@ -50,6 +56,7 @@ export async function POST(req: Request) {
             id: sale.localId,
             companyId,
             userId: fallbackUserId,
+            cashRegisterId: openRegister?.id || null,
             subtotal: sale.subtotal,
             discount: sale.discount || 0,
             total: sale.total,
@@ -90,6 +97,11 @@ export async function POST(req: Request) {
       } catch (saleErr) {
         console.error(`[PDV Sync Sales] Erro ao sincronizar venda ${sale.localId}:`, saleErr);
       }
+    }
+
+    if (syncedIds.length > 0) {
+      revalidatePath("/");
+      revalidatePath("/sales");
     }
 
     return NextResponse.json({ ok: true, syncedIds });
