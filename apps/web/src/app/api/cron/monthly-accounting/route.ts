@@ -155,16 +155,44 @@ export async function GET(req: NextRequest) {
           );
         if (matchedSale) usedSaleIds.add(matchedSale.id);
         const totalVal = matchedSale ? Number(matchedSale.total) : 0;
+        const rawDiscount = matchedSale ? Number(matchedSale.discount || 0) : 0;
         const itemsList = matchedSale?.items || [];
         const key = inv.accessKey || `${cnpjClean}65001${String(inv.number || "0").padStart(9, "0")}1000000000`;
         const dhEmi = isoBr(inv.createdAt);
         const cNF = key.length >= 43 ? key.slice(35, 43) : "00000001";
         const cDV = key.length === 44 ? key.slice(43, 44) : "0";
 
+        const itemGrossList = itemsList.map((it) => Number((Number(it.quantity) * Number(it.unitPrice)).toFixed(2)));
+        const vProdSum = itemsList.length
+          ? Number(itemGrossList.reduce((a, b) => a + b, 0).toFixed(2))
+          : Number((totalVal + rawDiscount).toFixed(2));
+        const vDescNum = itemsList.length
+          ? Math.min(vProdSum, Math.max(0, rawDiscount, Number((vProdSum - totalVal).toFixed(2))))
+          : Math.max(0, rawDiscount);
+        const vNfNum = Math.max(0, Number((vProdSum - vDescNum).toFixed(2)));
+
+        let remainingDescCents = Math.round(vDescNum * 100);
+        const itemDescs = itemsList.map((_, idx) => {
+          if (remainingDescCents <= 0 || vProdSum <= 0) return 0;
+          const grossCents = Math.round(itemGrossList[idx] * 100);
+          if (idx === itemsList.length - 1) {
+            const val = Math.min(grossCents, remainingDescCents);
+            remainingDescCents -= val;
+            return val / 100;
+          }
+          const propCents = Math.min(grossCents, remainingDescCents, Math.round((itemGrossList[idx] / vProdSum) * vDescNum * 100));
+          remainingDescCents -= propCents;
+          return propCents / 100;
+        });
+
         const detXml = itemsList.length
           ? itemsList
               .map(
-                (it, idx) => `
+                (it, idx) => {
+                  const vProdIt = itemGrossList[idx].toFixed(2);
+                  const descIt = itemDescs[idx] || 0;
+                  const vDescTag = descIt > 0 ? `\n          <vDesc>${descIt.toFixed(2)}</vDesc>` : "";
+                  return `
       <det nItem="${idx + 1}">
         <prod>
           <cProd>${escXml(it.product?.internalCode || it.product?.barcode || it.productId.slice(0, 8))}</cProd>
@@ -175,12 +203,13 @@ export async function GET(req: NextRequest) {
           <uCom>${escXml(it.product?.unit || "UN")}</uCom>
           <qCom>${Number(it.quantity).toFixed(4)}</qCom>
           <vUnCom>${Number(it.unitPrice).toFixed(4)}</vUnCom>
-          <vProd>${(Number(it.quantity) * Number(it.unitPrice)).toFixed(2)}</vProd>
+          <vProd>${vProdIt}</vProd>${vDescTag}
           <cEANTrib>SEM GTIN</cEANTrib><uTrib>${escXml(it.product?.unit || "UN")}</uTrib>
           <qTrib>${Number(it.quantity).toFixed(4)}</qTrib><vUnTrib>${Number(it.unitPrice).toFixed(4)}</vUnTrib><indTot>1</indTot>
         </prod>
         <imposto><ICMS><ICMSSN102><orig>0</orig><CSOSN>${escXml(it.product?.csosn || "102")}</CSOSN></ICMSSN102></ICMS></imposto>
-      </det>`
+      </det>`;
+                }
               )
               .join("")
           : `
@@ -188,8 +217,8 @@ export async function GET(req: NextRequest) {
         <prod>
           <cProd>0001</cProd><cEAN>SEM GTIN</cEAN><xProd>VENDA PDV - NFC-e ${inv.number || ""}</xProd>
           <NCM>21069090</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>1.0000</qCom>
-          <vUnCom>${totalVal.toFixed(4)}</vUnCom><vProd>${totalVal.toFixed(2)}</vProd>
-          <cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>1.0000</qTrib><vUnTrib>${totalVal.toFixed(4)}</vUnTrib><indTot>1</indTot>
+          <vUnCom>${vProdSum.toFixed(4)}</vUnCom><vProd>${vProdSum.toFixed(2)}</vProd>${vDescNum > 0 ? `<vDesc>${vDescNum.toFixed(2)}</vDesc>` : ""}
+          <cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>1.0000</qTrib><vUnTrib>${vProdSum.toFixed(4)}</vUnTrib><indTot>1</indTot>
         </prod>
         <imposto><ICMS><ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102></ICMS></imposto>
       </det>`;
@@ -212,9 +241,9 @@ export async function GET(req: NextRequest) {
         <CRT>1</CRT>
       </emit>
       ${detXml}
-      <total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vProd>${totalVal.toFixed(2)}</vProd><vNF>${totalVal.toFixed(2)}</vNF></ICMSTot></total>
+      <total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vProd>${vProdSum.toFixed(2)}</vProd><vDesc>${vDescNum.toFixed(2)}</vDesc><vNF>${vNfNum.toFixed(2)}</vNF></ICMSTot></total>
       <transp><modFrete>9</modFrete></transp>
-      <pag><detPag><tPag>01</tPag><vPag>${totalVal.toFixed(2)}</vPag></detPag></pag>
+      <pag><detPag><tPag>01</tPag><vPag>${vNfNum.toFixed(2)}</vPag></detPag></pag>
     </infNFe>
   </NFe>
   <protNFe versao="4.00"><infProt><tpAmb>${tpAmb}</tpAmb><chNFe>${key}</chNFe><dhRecbto>${dhEmi}</dhRecbto><cStat>${inv.status === "CANCELED" ? "101" : "100"}</cStat><xMotivo>${inv.status === "CANCELED" ? "Cancelamento de NF-e homologado" : "Autorizado o uso da NF-e"}</xMotivo></infProt></protNFe>
