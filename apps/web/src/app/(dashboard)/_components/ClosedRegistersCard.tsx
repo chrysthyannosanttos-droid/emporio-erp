@@ -110,6 +110,7 @@ export function ClosedRegistersCard({ registers }: { registers: ClosedRegisterSu
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedRegister, setSelectedRegister] = useState<ClosedRegisterSummary | null>(null);
   const [selectedSale, setSelectedSale] = useState<ClosedRegisterSummary["sales"][number] | null>(null);
+  const [level2Tab, setLevel2Tab] = useState<"sales" | "products">("sales");
 
   const openLevel1 = () => {
     setSelectedRegister(null);
@@ -294,11 +295,88 @@ export function ClosedRegistersCard({ registers }: { registers: ClosedRegisterSu
                   </div>
 
                   <div className="border border-gray-200 rounded-xl overflow-hidden">
-                    <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200 text-xs font-black text-gray-700 uppercase flex items-center justify-between">
-                      <span>Vendas do Caixa ({selectedRegister.sales.length})</span>
-                      <span className="text-[11px] font-semibold text-blue-600 normal-case">Clique em uma venda para ver os itens (Nível 3)</span>
+                    <div className="bg-gray-50 px-4 py-2 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLevel2Tab("sales")}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-colors ${
+                            level2Tab === "sales"
+                              ? "bg-blue-600 text-white shadow-xs"
+                              : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
+                          }`}
+                        >
+                          Vendas do Caixa ({selectedRegister.sales.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLevel2Tab("products")}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-colors ${
+                            level2Tab === "products"
+                              ? "bg-emerald-600 text-white shadow-xs"
+                              : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
+                          }`}
+                        >
+                          Resumo de Vendas (Produtos / Qtd)
+                        </button>
+                      </div>
+                      {level2Tab === "sales" && (
+                        <span className="text-[11px] font-semibold text-blue-600">
+                          Clique em uma venda para ver os itens (Nível 3)
+                        </span>
+                      )}
                     </div>
-                    {selectedRegister.sales.length === 0 ? (
+
+                    {level2Tab === "products" ? (() => {
+                      const prodMap = new Map<string, { name: string; unit: string; qty: number; total: number }>();
+                      for (const sale of selectedRegister.sales) {
+                        for (const it of sale.items) {
+                          const key = `${it.name}|${it.unit}`;
+                          const cur = prodMap.get(key) || { name: it.name, unit: it.unit, qty: 0, total: 0 };
+                          cur.qty += Number(it.quantity || 0);
+                          cur.total += Number(it.total || 0);
+                          prodMap.set(key, cur);
+                        }
+                      }
+                      const prodSummary = Array.from(prodMap.values()).sort((a, b) => b.qty - a.qty);
+                      const sumQty = prodSummary.reduce((a, b) => a + b.qty, 0);
+                      const sumTot = prodSummary.reduce((a, b) => a + b.total, 0);
+                      return prodSummary.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-gray-400">Nenhum produto vendido neste caixa.</div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase">
+                              <tr>
+                                <th className="py-2.5 px-4">Produto</th>
+                                <th className="py-2.5 px-4 text-right">Qtd Vendida</th>
+                                <th className="py-2.5 px-4 text-right">Total</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {prodSummary.map((p, i) => (
+                                <tr key={i} className="hover:bg-gray-50">
+                                  <td className="py-2 px-4 font-semibold text-gray-900">{p.name}</td>
+                                  <td className="py-2 px-4 text-right font-mono font-bold text-blue-700">
+                                    {Number(p.qty.toFixed(3))} {p.unit}
+                                  </td>
+                                  <td className="py-2 px-4 text-right font-mono font-bold text-gray-900">
+                                    {fmtBRL(p.total)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot className="bg-emerald-50 border-t border-emerald-200 font-black text-emerald-950">
+                              <tr>
+                                <td className="py-2.5 px-4">TOTAL ({prodSummary.length} itens distintos)</td>
+                                <td className="py-2.5 px-4 text-right font-mono">{Number(sumQty.toFixed(3))} un</td>
+                                <td className="py-2.5 px-4 text-right font-mono">{fmtBRL(sumTot)}</td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      );
+                    })() : selectedRegister.sales.length === 0 ? (
                       <div className="p-6 text-center text-xs text-gray-400">Nenhuma venda vinculada a este caixa.</div>
                     ) : (
                       <div className="divide-y divide-gray-100">

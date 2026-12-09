@@ -2429,3 +2429,343 @@ export async function getAprilToNovemberSummaryReport(params?: { startDate?: str
     return { success: false, error: err?.message || "Erro ao gerar fechamento Abril a Novembro." };
   }
 }
+
+export async function getCashRegisterSalesReport(input: {
+  startDate: string;
+  endDate: string;
+  operatorId?: string;
+  status?: string;
+}) {
+  try {
+    const company = await resolveActiveCompany();
+    if (!company) {
+      return { success: false, error: "Empresa ativa não encontrada." };
+    }
+
+    const start = new Date(`${input.startDate}T00:00:00-03:00`);
+    const end = new Date(`${input.endDate}T23:59:59.999-03:00`);
+    if (isNaN(start.getTime()) || isNaN(end.getTime()) || start > end) {
+      return { success: false, error: "Período inválido." };
+    }
+
+    const [registersRaw, allCompanyRegisters] = await Promise.all([
+      prisma.cashRegister.findMany({
+        where: {
+          companyId: company.id,
+          openingTime: { gte: start, lte: end },
+          ...(input.operatorId && input.operatorId !== "ALL" ? { operatorId: input.operatorId } : {}),
+          ...(input.status && input.status !== "ALL" ? { status: input.status } : {}),
+        },
+        include: {
+          operator: { select: { id: true, name: true } },
+          movements: true,
+          sales: {
+            where: { status: "COMPLETED" },
+            include: {
+              payments: true,
+              customer: { select: { name: true } },
+              items: {
+                include: {
+                  product: { select: { id: true, name: true, unit: true, barcode: true } },
+                },
+              },
+            },
+            orderBy: { createdAt: "desc" },
+          },
+        },
+        orderBy: { openingTime: "desc" },
+      }),
+      prisma.cashRegister.findMany({
+        where: { companyId: company.id },
+        select: { operator: { select: { id: true, name: true } } },
+        distinct: ["operatorId"],
+      }),
+    ]);
+
+    const minOpen =
+      registersRaw.length > 0
+        ? registersRaw.reduce((min, r) => (r.openingTime < min ? r.openingTime : min), registersRaw[0].openingTime)
+        : start;
+
+    const unlinkedSales =
+      registersRaw.length > 0
+        ? await prisma.sale.findMany({
+            where: {
+              companyId: company.id,
+              status: "COMPLETED",
+              cashRegisterId: null,
+              createdAt: { gte: minOpen },
+            },
+            include: {
+              payments: true,
+              customer: { select: { name: true } },
+              items: {
+                include: {
+                  product: { select: { id: true, name: true, unit: true, barcode: true } },
+                },
+              },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : [];
+
+    const registers = registersRaw.map((reg) => {
+      const byId = new Map<string, (typeof reg.sales)[number]>();
+      reg.sales.forEach((s) => byId.set(s.id, s));
+      unlinkedSales.forEach((s) => {
+        if (s.createdAt >= reg.openingTime && (!reg.closingTime || s.createdAt <= reg.closingTime)) {
+          if (!byId.has(s.id)) byId.set(s.id, s);
+        }
+      });
+
+      const combinedSales = Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+
+      const payTotals = { dinheiro: 0, debito: 0, credito: 0, pix: 0, outros: 0 };
+      let totalSales = 0;
+
+      const sales = combinedSales.map((s) => {
+        const sTot = Number(s.total || 0);
+        totalSales += sTot;
+        const parts: string[] = [];
+
+        s.payments.forEach((p) => {
+          const amt = Number(p.amount || 0);
+          const m = String(p.paymentMethod || "").toUpperCase();
+          if (m === "MONEY" || m === "CASH" || m.includes("DINHEIRO")) {
+            payTotals.dinheiro += amt;
+            parts.push(`Dinheiro R$ ${amt.toFixed(2)}`);
+          } else if (m.includes("DEBIT")) {
+            payTotals.debito += amt;
+            parts.push(`Débito R$ ${amt.toFixed(2)}`);
+          } else if (m.includes("CREDIT") && !m.includes("CREDIARIO")) {
+            payTotals.credito += amt;
+            parts.push(`Crédito R$ ${amt.toFixed(2)}`);
+          } else if (m.includes("PIX")) {
+            payTotals.pix += amt;
+            parts.push(`PIX R$ ${amt.toFixed(2)}`);
+          } else {
+            payTotals.outros += amt;
+            parts.push(`${m} R$ ${amt.toFixed(2)}`);
+          }
+        });
+
+        return {
+          id: s.id,
+          createdAt: s.createdAt.toISOString(),
+          customerName: s.customer?.name || "Consumidor Final",
+          discount: Number(s.discount || 0),
+          total: Number(sTot.toFixed(2)),
+          paymentSummary: parts.join(" + ") || "N/I",
+          items: s.items.map((it) => ({
+            productId: it.productId,
+            name: it.product?.name || "Produto",
+            barcode: it.product?.barcode || "",
+            unit: it.product?.unit || "UN",
+            quantity: Number(it.quantity || 0),
+            unitPrice: Number(it.unitPrice || 0),
+            total: Number(it.total || 0),
+          })),
+        };
+      });
+
+      const totalWithdrawals = reg.movements
+        .filter((m) => m.type === "WITHDRAWAL" || m.type === "SANGRIA")
+        .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+      const totalSupplements = reg.movements
+        .filter((m) => m.type === "SUPPLEMENT" || m.type === "SUPRIMENTO")
+        .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+
+      const initialValue = Number(reg.initialValue || 0);
+      const expectedTotal =
+        reg.expectedValue !== null && reg.expectedValue !== undefined
+          ? Number(reg.expectedValue)
+          : initialValue + totalSales + totalSupplements - totalWithdrawals;
+      const finalValue =
+        reg.finalValue !== null && reg.finalValue !== undefined ? Number(reg.finalValue) : null;
+      const diff = finalValue !== null ? Number((finalValue - expectedTotal).toFixed(2)) : 0;
+
+      return {
+        id: reg.id,
+        operatorId: reg.operatorId,
+        operatorName: reg.operator?.name || "Operador",
+        openedAt: reg.openingTime.toISOString(),
+        closedAt: reg.closingTime ? reg.closingTime.toISOString() : null,
+        status: reg.status,
+        initialValue,
+        totalWithdrawals,
+        totalSupplements,
+        expectedTotal: Number(expectedTotal.toFixed(2)),
+        finalValue,
+        diff,
+        totalSales: Number(totalSales.toFixed(2)),
+        salesCount: sales.length,
+        payments: {
+          dinheiro: Number(payTotals.dinheiro.toFixed(2)),
+          debito: Number(payTotals.debito.toFixed(2)),
+          credito: Number(payTotals.credito.toFixed(2)),
+          pix: Number(payTotals.pix.toFixed(2)),
+          outros: Number(payTotals.outros.toFixed(2)),
+        },
+        sales,
+      };
+    });
+
+    const totals = registers.reduce(
+      (acc, r) => ({
+        registersCount: acc.registersCount + 1,
+        salesCount: acc.salesCount + r.salesCount,
+        totalSales: Number((acc.totalSales + r.totalSales).toFixed(2)),
+        dinheiro: Number((acc.dinheiro + r.payments.dinheiro).toFixed(2)),
+        debito: Number((acc.debito + r.payments.debito).toFixed(2)),
+        credito: Number((acc.credito + r.payments.credito).toFixed(2)),
+        pix: Number((acc.pix + r.payments.pix).toFixed(2)),
+        outros: Number((acc.outros + r.payments.outros).toFixed(2)),
+      }),
+      { registersCount: 0, salesCount: 0, totalSales: 0, dinheiro: 0, debito: 0, credito: 0, pix: 0, outros: 0 }
+    );
+
+    const operators = allCompanyRegisters
+      .map((r) => r.operator)
+      .filter((op): op is { id: string; name: string } => Boolean(op));
+
+    return { success: true, registers, totals, operators };
+  } catch (err: any) {
+    console.error("Erro em getCashRegisterSalesReport:", err);
+    return { success: false, error: err?.message || "Erro ao gerar relatório por caixa/operadora." };
+  }
+}
+
+export async function getSoldProductsReport(input: {
+  startDate: string;
+  endDate: string;
+  operatorId?: string;
+  search?: string;
+}) {
+  try {
+    const company = await resolveActiveCompany();
+    if (!company) {
+      return { success: false, error: "Empresa ativa não encontrada." };
+    }
+
+    const start = new Date(`${input.startDate}T00:00:00-03:00`);
+    const end = new Date(`${input.endDate}T23:59:59.999-03:00`);
+    if (isNaN(start.getTime()) || isNaN(end.getTime()) || start > end) {
+      return { success: false, error: "Período inválido." };
+    }
+
+    const [sales, operatorsRaw] = await Promise.all([
+      prisma.sale.findMany({
+        where: {
+          companyId: company.id,
+          status: "COMPLETED",
+          createdAt: { gte: start, lte: end },
+          ...(input.operatorId && input.operatorId !== "ALL" ? { userId: input.operatorId } : {}),
+        },
+        include: {
+          items: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                  barcode: true,
+                  unit: true,
+                  cost: true,
+                  category: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
+      prisma.user.findMany({
+        where: { companyId: company.id, active: true },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      }),
+    ]);
+
+    const map = new Map<
+      string,
+      {
+        productId: string;
+        name: string;
+        barcode: string;
+        category: string;
+        unit: string;
+        quantity: number;
+        totalRevenue: number;
+        estimatedCost: number;
+        salesIds: Set<string>;
+      }
+    >();
+
+    for (const s of sales) {
+      for (const it of s.items) {
+        const pid = it.productId;
+        const qty = Number(it.quantity || 0);
+        const rev = Number(it.total || 0);
+        const unitCost = Number(it.product?.cost || 0);
+        const cur = map.get(pid) || {
+          productId: pid,
+          name: it.product?.name || "Produto",
+          barcode: it.product?.barcode || "S/EAN",
+          category: it.product?.category?.name || "Geral",
+          unit: it.product?.unit || "UN",
+          quantity: 0,
+          totalRevenue: 0,
+          estimatedCost: 0,
+          salesIds: new Set<string>(),
+        };
+        cur.quantity += qty;
+        cur.totalRevenue += rev;
+        cur.estimatedCost += qty * unitCost;
+        cur.salesIds.add(s.id);
+        map.set(pid, cur);
+      }
+    }
+
+    const q = (input.search || "").trim().toLowerCase();
+    const products = Array.from(map.values())
+      .filter((p) => !q || p.name.toLowerCase().includes(q) || p.barcode.toLowerCase().includes(q) || p.category.toLowerCase().includes(q))
+      .map((p) => {
+        const quantity = Number(p.quantity.toFixed(3));
+        const totalRevenue = Number(p.totalRevenue.toFixed(2));
+        const estimatedCost = Number(p.estimatedCost.toFixed(2));
+        const grossProfit = Number((totalRevenue - estimatedCost).toFixed(2));
+        const avgPrice = quantity > 0 ? Number((totalRevenue / quantity).toFixed(2)) : 0;
+        return {
+          productId: p.productId,
+          name: p.name,
+          barcode: p.barcode,
+          category: p.category,
+          unit: p.unit,
+          quantity,
+          avgPrice,
+          totalRevenue,
+          estimatedCost,
+          grossProfit,
+          salesCount: p.salesIds.size,
+        };
+      })
+      .sort((a, b) => b.quantity - a.quantity);
+
+    const totals = products.reduce(
+      (acc, p) => ({
+        distinctProducts: acc.distinctProducts + 1,
+        totalQty: Number((acc.totalQty + p.quantity).toFixed(3)),
+        totalRevenue: Number((acc.totalRevenue + p.totalRevenue).toFixed(2)),
+        totalCost: Number((acc.totalCost + p.estimatedCost).toFixed(2)),
+        totalProfit: Number((acc.totalProfit + p.grossProfit).toFixed(2)),
+      }),
+      { distinctProducts: 0, totalQty: 0, totalRevenue: 0, totalCost: 0, totalProfit: 0 }
+    );
+
+    return { success: true, products, totals, operators: operatorsRaw };
+  } catch (err: any) {
+    console.error("Erro em getSoldProductsReport:", err);
+    return { success: false, error: err?.message || "Erro ao gerar relatório de produtos vendidos." };
+  }
+}

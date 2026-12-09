@@ -46,6 +46,8 @@ import {
   getMonthlyAndStockValuationReports,
   getPeriodSummaryReport,
   getAprilToNovemberSummaryReport,
+  getCashRegisterSalesReport,
+  getSoldProductsReport,
 } from "@/actions/reports";
 import { listDeletedSalesAuditAdmin, DeletedSaleAuditRecord } from "@/actions/salesAdmin";
 import { getPurchasesBySupplierReport } from "@/actions/purchasesReport";
@@ -71,7 +73,9 @@ type ReportTabId =
   | "entradas-x-vendas"
   | "valor-estoque-vendas"
   | "resumo-periodo"
-  | "fechamento-abril-novembro";
+  | "fechamento-abril-novembro"
+  | "vendas-caixa-operadora"
+  | "produtos-vendidos";
 
 export default function ReportsPage() {
   const [activeTab, setActiveTab] = useState<ReportTabId>("dre-comparativo");
@@ -240,6 +244,70 @@ export default function ReportsPage() {
   // Relatório de Compras por Fornecedor (carregado sob demanda)
   const [purchasesReportData, setPurchasesReportData] = useState<any | null>(null);
   const [loadingPurchasesReport, setLoadingPurchasesReport] = useState(false);
+
+  // Relatório 19: Vendas por Caixa / Operadora
+  const [crStartDate, setCrStartDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  });
+  const [crEndDate, setCrEndDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+  );
+  const [crOperatorFilter, setCrOperatorFilter] = useState("ALL");
+  const [crStatusFilter, setCrStatusFilter] = useState("ALL");
+  const [crData, setCrData] = useState<any | null>(null);
+  const [crLoading, setCrLoading] = useState(false);
+  const [crExpandedRegId, setCrExpandedRegId] = useState<string | null>(null);
+  const [crExpandedSaleId, setCrExpandedSaleId] = useState<string | null>(null);
+
+  const loadCashRegisterReport = async () => {
+    setCrLoading(true);
+    const res = await getCashRegisterSalesReport({
+      startDate: crStartDate,
+      endDate: crEndDate,
+      operatorId: crOperatorFilter,
+      status: crStatusFilter,
+    });
+    if (res.success) setCrData(res);
+    setCrLoading(false);
+  };
+
+  useEffect(() => {
+    if (activeTab === "vendas-caixa-operadora") {
+      void loadCashRegisterReport();
+    }
+  }, [activeTab, crStartDate, crEndDate, crOperatorFilter, crStatusFilter]);
+
+  // Relatório 20: Produtos Vendidos (Quantidades)
+  const [spStartDate, setSpStartDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+  );
+  const [spEndDate, setSpEndDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+  );
+  const [spOperatorFilter, setSpOperatorFilter] = useState("ALL");
+  const [spSearch, setSpSearch] = useState("");
+  const [spData, setSpData] = useState<any | null>(null);
+  const [spLoading, setSpLoading] = useState(false);
+
+  const loadSoldProductsReport = async () => {
+    setSpLoading(true);
+    const res = await getSoldProductsReport({
+      startDate: spStartDate,
+      endDate: spEndDate,
+      operatorId: spOperatorFilter,
+      search: spSearch,
+    });
+    if (res.success) setSpData(res);
+    setSpLoading(false);
+  };
+
+  useEffect(() => {
+    if (activeTab === "produtos-vendidos") {
+      void loadSoldProductsReport();
+    }
+  }, [activeTab, spStartDate, spEndDate, spOperatorFilter]);
 
   useEffect(() => {
     if (activeTab === "compras-fornecedor" && !purchasesReportData && !loadingPurchasesReport) {
@@ -735,6 +803,16 @@ export default function ReportsPage() {
               : "Analítico Detalhado"
           })`,
           period: formatRangeBr(aprNovStart, aprNovEnd),
+        };
+      case "vendas-caixa-operadora":
+        return {
+          title: "19. Vendas por Caixa / Operadora (Turno)",
+          period: formatRangeBr(crStartDate, crEndDate),
+        };
+      case "produtos-vendidos":
+        return {
+          title: "20. Produtos Vendidos (Quantidades & Totais)",
+          period: formatRangeBr(spStartDate, spEndDate),
         };
       default:
         return {
@@ -1300,6 +1378,20 @@ export default function ReportsPage() {
             subtitle: "Compras + Custos - Vendas x Estoque",
             icon: <BarChart3 size={18} />,
             color: "emerald",
+          },
+          {
+            id: "vendas-caixa-operadora" as const,
+            title: "19. Vendas por Caixa / Operadora",
+            subtitle: "Turnos, meios de pagamento e 3 níveis",
+            icon: <Archive size={18} />,
+            color: "blue",
+          },
+          {
+            id: "produtos-vendidos" as const,
+            title: "20. Produtos Vendidos (Qtd)",
+            subtitle: "Ranking por quantidade, receita e lucro",
+            icon: <ShoppingBag size={18} />,
+            color: "indigo",
           },
         ].map((card) => {
           const active = activeTab === card.id;
@@ -4594,6 +4686,387 @@ export default function ReportsPage() {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* ─── RELATÓRIO 19: VENDAS POR CAIXA / OPERADORA (3 NÍVEIS) ─── */}
+      {activeTab === "vendas-caixa-operadora" && (
+        <div className="bg-white border border-gray-200 rounded-2xl p-6 space-y-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+            <div>
+              <h2 className="text-lg font-black text-gray-900">19. Vendas por Caixa / Operadora (Turno)</h2>
+              <p className="text-xs text-gray-500">
+                Acompanhe quanto cada operadora vendeu por turno (inclusive turnos da madrugada) com detalhamento em 3 níveis.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={crStartDate}
+                onChange={(e) => setCrStartDate(e.target.value)}
+                className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold"
+              />
+              <span className="text-xs text-gray-400">até</span>
+              <input
+                type="date"
+                value={crEndDate}
+                onChange={(e) => setCrEndDate(e.target.value)}
+                className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold"
+              />
+              <select
+                value={crOperatorFilter}
+                onChange={(e) => setCrOperatorFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold"
+              >
+                <option value="ALL">Todas Operadoras</option>
+                {(crData?.operators || []).map((op: any) => (
+                  <option key={op.id} value={op.id}>{op.name}</option>
+                ))}
+              </select>
+              <select
+                value={crStatusFilter}
+                onChange={(e) => setCrStatusFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold"
+              >
+                <option value="ALL">Todos Status</option>
+                <option value="OPEN">Abertos</option>
+                <option value="CLOSED">Fechados</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = crData?.registers || [];
+                  const header = ["Operadora", "Abertura", "Fechamento", "Status", "Qtd Vendas", "Dinheiro", "Debito", "Credito", "PIX", "Total Vendido"];
+                  const csv = [
+                    header.join(";"),
+                    ...rows.map((r: any) =>
+                      [
+                        r.operatorName,
+                        new Date(r.openedAt).toLocaleString("pt-BR"),
+                        r.closedAt ? new Date(r.closedAt).toLocaleString("pt-BR") : "Aberto",
+                        r.status,
+                        r.salesCount,
+                        r.payments.dinheiro.toFixed(2).replace(".", ","),
+                        r.payments.debito.toFixed(2).replace(".", ","),
+                        r.payments.credito.toFixed(2).replace(".", ","),
+                        r.payments.pix.toFixed(2).replace(".", ","),
+                        r.totalSales.toFixed(2).replace(".", ","),
+                      ].join(";")
+                    ),
+                  ].join("\n");
+                  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `vendas_caixa_operadora_${crStartDate}_${crEndDate}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={14} /> Excel/CSV
+              </button>
+            </div>
+          </div>
+
+          {crData?.totals && (
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+              <div className="bg-blue-50 border border-blue-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-blue-700 uppercase">Total Vendido</div>
+                <div className="text-base font-black font-mono text-blue-950">R$ {fmt(crData.totals.totalSales)}</div>
+                <div className="text-[10px] text-blue-600">{crData.totals.registersCount} caixa(s) · {crData.totals.salesCount} venda(s)</div>
+              </div>
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-gray-500 uppercase">Dinheiro</div>
+                <div className="text-base font-black font-mono text-gray-900">R$ {fmt(crData.totals.dinheiro)}</div>
+              </div>
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-gray-500 uppercase">Débito</div>
+                <div className="text-base font-black font-mono text-gray-900">R$ {fmt(crData.totals.debito)}</div>
+              </div>
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-gray-500 uppercase">Crédito</div>
+                <div className="text-base font-black font-mono text-gray-900">R$ {fmt(crData.totals.credito)}</div>
+              </div>
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-gray-500 uppercase">PIX</div>
+                <div className="text-base font-black font-mono text-gray-900">R$ {fmt(crData.totals.pix)}</div>
+              </div>
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-gray-500 uppercase">Ticket Médio</div>
+                <div className="text-base font-black font-mono text-gray-900">
+                  R$ {fmt(crData.totals.salesCount > 0 ? crData.totals.totalSales / crData.totals.salesCount : 0)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {crLoading ? (
+            <div className="py-12 text-center text-gray-400 text-xs flex items-center justify-center gap-2">
+              <Loader2 size={16} className="animate-spin" /> Carregando caixas...
+            </div>
+          ) : (
+            <div className="border border-gray-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">Operadora</th>
+                    <th className="py-2.5 px-3">Abertura → Fechamento</th>
+                    <th className="py-2.5 px-3 text-center">Status</th>
+                    <th className="py-2.5 px-3 text-right">Vendas</th>
+                    <th className="py-2.5 px-3 text-right">Dinheiro</th>
+                    <th className="py-2.5 px-3 text-right">Débito</th>
+                    <th className="py-2.5 px-3 text-right">Crédito</th>
+                    <th className="py-2.5 px-3 text-right">PIX</th>
+                    <th className="py-2.5 px-3 text-right">Total Vendido</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {(crData?.registers || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-gray-400">
+                        Nenhum caixa encontrado no período selecionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    (crData?.registers || []).map((reg: any) => {
+                      const isExpanded = crExpandedRegId === reg.id;
+                      return (
+                        <React.Fragment key={reg.id}>
+                          <tr
+                            onClick={() => {
+                              setCrExpandedRegId(isExpanded ? null : reg.id);
+                              setCrExpandedSaleId(null);
+                            }}
+                            className="hover:bg-blue-50/50 cursor-pointer"
+                          >
+                            <td className="py-2.5 px-3 font-bold text-gray-900">{reg.operatorName}</td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-gray-600">
+                              {new Date(reg.openedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                              {" → "}
+                              {reg.closedAt
+                                ? new Date(reg.closedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+                                : "Em aberto"}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${reg.status === "OPEN" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>
+                                {reg.status === "OPEN" ? "ABERTO" : "FECHADO"}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono">{reg.salesCount}</td>
+                            <td className="py-2.5 px-3 text-right font-mono">R$ {fmt(reg.payments.dinheiro)}</td>
+                            <td className="py-2.5 px-3 text-right font-mono">R$ {fmt(reg.payments.debito)}</td>
+                            <td className="py-2.5 px-3 text-right font-mono">R$ {fmt(reg.payments.credito)}</td>
+                            <td className="py-2.5 px-3 text-right font-mono">R$ {fmt(reg.payments.pix)}</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-black text-blue-700">R$ {fmt(reg.totalSales)}</td>
+                          </tr>
+                          {isExpanded && (
+                            <tr className="bg-slate-50/80">
+                              <td colSpan={9} className="p-3 space-y-2">
+                                <div className="text-[11px] font-black text-slate-700 uppercase">
+                                  Nível 2 • Vendas do Turno de {reg.operatorName} ({reg.sales.length}) — clique na venda para ver os itens (Nível 3)
+                                </div>
+                                <div className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100">
+                                  {reg.sales.map((s: any) => {
+                                    const sOpen = crExpandedSaleId === s.id;
+                                    return (
+                                      <div key={s.id} className="p-2.5">
+                                        <div
+                                          onClick={() => setCrExpandedSaleId(sOpen ? null : s.id)}
+                                          className="flex items-center justify-between gap-2 cursor-pointer hover:text-blue-700"
+                                        >
+                                          <div>
+                                            <span className="font-mono font-bold">#{s.id.slice(0, 8).toUpperCase()}</span>
+                                            <span className="mx-1.5 text-gray-400">•</span>
+                                            <span>{new Date(s.createdAt).toLocaleString("pt-BR")}</span>
+                                            <span className="mx-1.5 text-gray-400">•</span>
+                                            <span className="text-gray-600">{s.paymentSummary}</span>
+                                          </div>
+                                          <span className="font-mono font-black">R$ {fmt(s.total)}</span>
+                                        </div>
+                                        {sOpen && (
+                                          <div className="mt-2 pt-2 border-t border-gray-100 pl-3 space-y-1">
+                                            <div className="text-[10px] font-black text-blue-700 uppercase">Nível 3 • Itens da Venda</div>
+                                            {s.items.map((it: any, idx: number) => (
+                                              <div key={idx} className="flex justify-between text-[11px]">
+                                                <span>{it.quantity} {it.unit} × {it.name} (R$ {fmt(it.unitPrice)})</span>
+                                                <span className="font-mono font-bold">R$ {fmt(it.total)}</span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── RELATÓRIO 20: PRODUTOS VENDIDOS (QUANTIDADES) ─── */}
+      {activeTab === "produtos-vendidos" && (
+        <div className="bg-white border border-gray-200 rounded-2xl p-6 space-y-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+            <div>
+              <h2 className="text-lg font-black text-gray-900">20. Produtos Vendidos (Quantidades &amp; Faturamento)</h2>
+              <p className="text-xs text-gray-500">
+                Ranking completo de produtos vendidos no período, ordenado pela maior quantidade saída no PDV.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={spStartDate}
+                onChange={(e) => setSpStartDate(e.target.value)}
+                className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold"
+              />
+              <span className="text-xs text-gray-400">até</span>
+              <input
+                type="date"
+                value={spEndDate}
+                onChange={(e) => setSpEndDate(e.target.value)}
+                className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold"
+              />
+              <select
+                value={spOperatorFilter}
+                onChange={(e) => setSpOperatorFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold"
+              >
+                <option value="ALL">Todas Operadoras</option>
+                {(spData?.operators || []).map((op: any) => (
+                  <option key={op.id} value={op.id}>{op.name}</option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={spSearch}
+                onChange={(e) => setSpSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void loadSoldProductsReport(); }}
+                placeholder="Buscar produto ou código..."
+                className="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => void loadSoldProductsReport()}
+                className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Filtrar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = spData?.products || [];
+                  const header = ["Produto", "Codigo/EAN", "Categoria", "Unidade", "Qtd Vendida", "Preco Medio", "Total Vendido", "Custo Estimado", "Lucro Bruto"];
+                  const csv = [
+                    header.join(";"),
+                    ...rows.map((p: any) =>
+                      [
+                        p.name,
+                        p.barcode,
+                        p.category,
+                        p.unit,
+                        String(p.quantity).replace(".", ","),
+                        p.avgPrice.toFixed(2).replace(".", ","),
+                        p.totalRevenue.toFixed(2).replace(".", ","),
+                        p.estimatedCost.toFixed(2).replace(".", ","),
+                        p.grossProfit.toFixed(2).replace(".", ","),
+                      ].join(";")
+                    ),
+                  ].join("\n");
+                  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `produtos_vendidos_${spStartDate}_${spEndDate}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={14} /> Excel/CSV
+              </button>
+            </div>
+          </div>
+
+          {spData?.totals && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="bg-blue-50 border border-blue-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-blue-700 uppercase">Quantidade Total Saída</div>
+                <div className="text-lg font-black font-mono text-blue-950">{spData.totals.totalQty} un</div>
+                <div className="text-[10px] text-blue-600">{spData.totals.distinctProducts} produto(s) distintos</div>
+              </div>
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-emerald-700 uppercase">Total Vendido</div>
+                <div className="text-lg font-black font-mono text-emerald-950">R$ {fmt(spData.totals.totalRevenue)}</div>
+              </div>
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-gray-500 uppercase">Custo Estimado</div>
+                <div className="text-lg font-black font-mono text-gray-900">R$ {fmt(spData.totals.totalCost)}</div>
+              </div>
+              <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">Lucro Bruto Estimado</div>
+                <div className="text-lg font-black font-mono text-indigo-950">R$ {fmt(spData.totals.totalProfit)}</div>
+              </div>
+            </div>
+          )}
+
+          {spLoading ? (
+            <div className="py-12 text-center text-gray-400 text-xs flex items-center justify-center gap-2">
+              <Loader2 size={16} className="animate-spin" /> Carregando produtos vendidos...
+            </div>
+          ) : (
+            <div className="border border-gray-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">#</th>
+                    <th className="py-2.5 px-3">Produto</th>
+                    <th className="py-2.5 px-3">Categoria</th>
+                    <th className="py-2.5 px-3 text-right">Qtd Vendida</th>
+                    <th className="py-2.5 px-3 text-right">Preço Médio</th>
+                    <th className="py-2.5 px-3 text-right">Total Vendido</th>
+                    <th className="py-2.5 px-3 text-right">Lucro Est.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {(spData?.products || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-gray-400">
+                        Nenhum produto vendido no período selecionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    (spData?.products || []).map((p: any, idx: number) => (
+                      <tr key={p.productId} className="hover:bg-gray-50">
+                        <td className="py-2 px-3 font-mono text-gray-400">{idx + 1}</td>
+                        <td className="py-2 px-3">
+                          <div className="font-bold text-gray-900">{p.name}</div>
+                          <div className="text-[10px] font-mono text-gray-400">{p.barcode}</div>
+                        </td>
+                        <td className="py-2 px-3 text-gray-600">{p.category}</td>
+                        <td className="py-2 px-3 text-right font-mono font-black text-blue-700">
+                          {p.quantity} {p.unit}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono">R$ {fmt(p.avgPrice)}</td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-gray-900">R$ {fmt(p.totalRevenue)}</td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700">R$ {fmt(p.grossProfit)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
