@@ -477,7 +477,7 @@ export async function createSale(data: {
       }
 
       return { sale, deduplicated: false, duplicateBlocked: false, secondsAgo: 0 };
-    });
+    }, { maxWait: 15000, timeout: 30000 });
 
     if (txOutcome.duplicateBlocked) {
       return {

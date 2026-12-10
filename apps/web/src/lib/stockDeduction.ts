@@ -70,18 +70,21 @@ export async function adjustProductStockWithParent(
     deltaByTargetId.set(targetId, roundStockQty(prev + rawQty));
   }
 
-  for (const [targetId, totalDelta] of deltaByTargetId.entries()) {
-    if (totalDelta <= 0) continue;
-    await db.product.update({
-      where: { id: targetId },
-      data: {
-        stock:
-          direction === "DECREMENT"
-            ? { decrement: totalDelta }
-            : { increment: totalDelta },
-      },
-    });
-  }
+  await Promise.all(
+    Array.from(deltaByTargetId.entries())
+      .filter(([, totalDelta]) => totalDelta > 0)
+      .map(([targetId, totalDelta]) =>
+        db.product.update({
+          where: { id: targetId },
+          data: {
+            stock:
+              direction === "DECREMENT"
+                ? { decrement: totalDelta }
+                : { increment: totalDelta },
+          },
+        }),
+      ),
+  );
 }
 
 export function computeEffectiveStock(product: {
