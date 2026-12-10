@@ -445,19 +445,22 @@ export async function createSale(data: {
           });
         }
 
-        // 5. Create Lucky Coupons in DB
-        for (const coup of generatedCoupons) {
-          const campObj = activeCampaigns.find(c => c.name === coup.campaignName);
-          if (campObj) {
-            await tx.luckyCoupon.create({
-              data: {
-                code: coup.code,
-                campaignId: campObj.id,
-                customerId,
-                companyId: company.id
-              }
-            });
-          }
+        // 5. Create Lucky Coupons in DB (em lote para evitar múltiplas queries na transação)
+        const couponsToCreate = generatedCoupons
+          .map((coup) => {
+            const campObj = activeCampaigns.find(c => c.name === coup.campaignName);
+            if (!campObj) return null;
+            return {
+              code: coup.code,
+              campaignId: campObj.id,
+              customerId,
+              companyId: company.id,
+            };
+          })
+          .filter((c): c is NonNullable<typeof c> => c !== null);
+
+        if (couponsToCreate.length > 0) {
+          await tx.luckyCoupon.createMany({ data: couponsToCreate });
         }
       }
 
@@ -477,7 +480,7 @@ export async function createSale(data: {
       }
 
       return { sale, deduplicated: false, duplicateBlocked: false, secondsAgo: 0 };
-    }, { maxWait: 15000, timeout: 30000 });
+    }, { maxWait: 20000, timeout: 60000 });
 
     if (txOutcome.duplicateBlocked) {
       return {

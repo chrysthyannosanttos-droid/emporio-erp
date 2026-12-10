@@ -70,20 +70,44 @@ export async function adjustProductStockWithParent(
     deltaByTargetId.set(targetId, roundStockQty(prev + rawQty));
   }
 
+  const entries = Array.from(deltaByTargetId.entries()).filter(
+    ([, totalDelta]) => totalDelta > 0
+  );
+  if (entries.length === 0) return;
+
+  // Executa todos os ajustes de estoque em uma única query SQL para evitar
+  // múltiplos round-trips dentro de transações interativas (evita timeout P2028)
+  if (typeof db.$executeRawUnsafe === "function") {
+    const sign = direction === "DECREMENT" ? -1 : 1;
+    const params: Array<string | number> = [];
+    const valuesSql = entries
+      .map(([targetId, totalDelta], idx) => {
+        const pId = idx * 2 + 1;
+        const pDelta = idx * 2 + 2;
+        params.push(targetId, roundStockQty(totalDelta * sign));
+        return `($${pId}::text, $${pDelta}::double precision)`;
+      })
+      .join(", ");
+
+    await db.$executeRawUnsafe(
+      `UPDATE "products" AS p SET "stock" = p."stock" + v.delta FROM (VALUES ${valuesSql}) AS v(id, delta) WHERE p."id" = v.id`,
+      ...params
+    );
+    return;
+  }
+
   await Promise.all(
-    Array.from(deltaByTargetId.entries())
-      .filter(([, totalDelta]) => totalDelta > 0)
-      .map(([targetId, totalDelta]) =>
-        db.product.update({
-          where: { id: targetId },
-          data: {
-            stock:
-              direction === "DECREMENT"
-                ? { decrement: totalDelta }
-                : { increment: totalDelta },
-          },
-        }),
-      ),
+    entries.map(([targetId, totalDelta]) =>
+      db.product.update({
+        where: { id: targetId },
+        data: {
+          stock:
+            direction === "DECREMENT"
+              ? { decrement: totalDelta }
+              : { increment: totalDelta },
+        },
+      }),
+    ),
   );
 }
 
