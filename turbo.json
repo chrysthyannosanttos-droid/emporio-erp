@@ -17,6 +17,9 @@
         "NODE_ENV"
       ]
     },
+    "@emporio/database#build": {
+      "cache": false
+    },
     "lint": {
       "dependsOn": ["^lint"]
     },
