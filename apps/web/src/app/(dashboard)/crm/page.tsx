@@ -384,7 +384,7 @@ export default function CrmPage() {
                     <div>
                       <div className="flex justify-between items-start mb-3">
                         <div>
-                          <span className={`text-[9px] px-2 py-0.5 rounded border font-bold uppercase ${getCampaignBadgeColor(camp.type === "PROMO" ? JSON.parse(camp.rules || "{}").promoType : camp.type)}`}>
+                          <span className={`text-[9px] px-2 py-0.5 rounded border font-bold uppercase ${getCampaignBadgeColor(camp.type === "PROMO" ? (() => { try { return JSON.parse(camp.rules || "{}").promoType; } catch { return undefined; } })() : camp.type)}`}>
                             {camp.type === "PROMO" ? "Promoção Geral" : camp.type}
                           </span>
                           <h3 className="text-gray-900 font-bold text-base mt-1.5">{camp.name}</h3>

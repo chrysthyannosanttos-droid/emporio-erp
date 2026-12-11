@@ -379,7 +379,7 @@ export async function applyInventoryAdjustments(input: {
           }
         }
       }
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/stock");
     revalidatePath("/stock/inventory");

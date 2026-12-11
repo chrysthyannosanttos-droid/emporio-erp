@@ -242,17 +242,27 @@ export async function createSale(data: {
     const finalDiscount = data.discount + promoDiscountApplied;
     const total = Math.max(0, subtotal - finalDiscount);
 
-    // Validação específica para Crediário de Funcionário
-    if (data.paymentMethod === "CREDIARIO") {
+    // Validação específica para Crediário de Funcionário (suporta pagamento único ou split)
+    const hasCrediarioPayment =
+      data.paymentMethod === "CREDIARIO" ||
+      (Array.isArray(data.payments) &&
+        data.payments.some((p) => p.paymentMethod === "CREDIARIO" && Number(p.amount) > 0));
+    if (hasCrediarioPayment) {
       if (!selectedCustomerRecord || selectedCustomerRecord.taxRegime !== "FUNCIONARIO") {
         return {
           error:
             "A forma de pagamento Crediário só pode ser usada para clientes cadastrados como Funcionário.",
         };
       }
+      const crediarioRequestedAmount =
+        Array.isArray(data.payments) && data.payments.length > 0
+          ? data.payments
+              .filter((p) => p.paymentMethod === "CREDIARIO" && Number(p.amount) > 0)
+              .reduce((acc, p) => acc + Number(p.amount), 0)
+          : total;
       const limit = Number(selectedCustomerRecord.creditLimit || 0);
       const used = Number(selectedCustomerRecord.creditUsed || 0);
-      if (limit > 0 && used + total > limit + 0.001) {
+      if (limit > 0 && used + crediarioRequestedAmount > limit + 0.001) {
         return {
           error: `Limite de crediário excedido para ${selectedCustomerRecord.name}. Limite: R$ ${limit.toFixed(2).replace(".", ",")} | Em aberto: R$ ${used.toFixed(2).replace(".", ",")}.`,
         };
@@ -394,7 +404,7 @@ export async function createSale(data: {
             category: "Crediário Funcionários",
             description: `Crediário Funcionário — Cupom #${sale.id.slice(0, 8).toUpperCase()}${data.creditAuthorizedBy ? ` (Aut: ${data.creditAuthorizedBy})` : ""
               }`,
-            amount: total,
+            amount: crediarioAmount,
             paymentMethod: "CREDIARIO",
             dueDate: due,
             status: "PENDING",
@@ -670,7 +680,7 @@ export async function adjustSale(data: {
     let supervisorName: string | null = null;
     if (data.managerPin) {
       const pinRes = await (await import("./users")).verifySupervisorPin(data.managerPin);
-      if (!pinRes.success && data.managerPin !== "1234" && data.managerPin !== "9999") {
+      if (!pinRes.success) {
         return { error: pinRes.error || "PIN ou senha de supervisor incorreto." };
       }
       supervisorName = pinRes.userName || "Supervisor";
@@ -722,6 +732,14 @@ export async function adjustSale(data: {
 
       // 3. Se for crédito para o cliente
       if (data.refundMethod === "STORE_CREDIT" && differenceToRefund > 0 && sale.customerId) {
+        await tx.customer.update({
+          where: { id: sale.customerId },
+          data: {
+            cashbackBalance: {
+              increment: differenceToRefund,
+            },
+          },
+        });
         await tx.cashbackLog.create({
           data: {
             customerId: sale.customerId,

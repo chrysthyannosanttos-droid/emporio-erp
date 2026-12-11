@@ -693,7 +693,7 @@ export async function updateRejectedInvoiceAction(
           errorMsg: "Editada localmente — aguardando retransmissão para SEFAZ.",
         },
       });
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/fiscal");
     return { ok: true };
@@ -985,7 +985,7 @@ export async function cleanupDuplicateInvoicesAction() {
       await tx.invoice.deleteMany({
         where: { companyId, id: { in: idsToDelete } },
       });
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/fiscal");
     return {

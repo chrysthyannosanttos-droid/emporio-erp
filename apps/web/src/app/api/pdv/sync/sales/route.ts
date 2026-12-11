@@ -16,7 +16,7 @@ export async function POST(req: Request) {
       where: { id: terminalId },
     });
 
-    if (!terminal || (token && terminal.token && terminal.token !== token)) {
+    if (!terminal || (terminal.token && terminal.token !== token)) {
       return NextResponse.json({ error: "Terminal inválido ou não autorizado" }, { status: 401 });
     }
 
@@ -50,48 +50,54 @@ export async function POST(req: Request) {
           continue;
         }
 
-        // Cria a venda no banco central
-        await prisma.sale.create({
-          data: {
-            id: sale.localId,
-            companyId,
-            userId: fallbackUserId,
-            cashRegisterId: openRegister?.id || null,
-            subtotal: sale.subtotal,
-            discount: sale.discount || 0,
-            total: sale.total,
-            status: "COMPLETED",
-            createdAt: sale.createdAt ? new Date(sale.createdAt) : new Date(),
-            items: {
-              create: (sale.items || []).map((it: any) => ({
-                productId: it.productId,
-                quantity: it.quantity,
-                unitPrice: it.unitPrice,
-                total: it.total,
-              })),
-            },
-            payments: {
-              create: (sale.payments || []).map((pm: any) => ({
-                amount: pm.amount,
-                paymentMethod: pm.method,
-              })),
-            },
-          },
-        });
+        // Cria a venda e baixa estoque atomicamente na mesma transação
+        await prisma.$transaction(async (tx) => {
+          const itemIds: string[] = Array.from(new Set((sale.items || []).map((it: any) => String(it.productId))));
+          const validProducts = await tx.product.findMany({
+            where: { id: { in: itemIds }, companyId },
+            select: { id: true },
+          });
+          if (validProducts.length !== itemIds.length) {
+            throw new Error("Um ou mais produtos não pertencem à empresa do terminal");
+          }
 
-        // Atualiza estoque dos produtos vendidos (suporta produtos avulsos/doses fracionados)
-        try {
+          await tx.sale.create({
+            data: {
+              id: sale.localId,
+              companyId,
+              userId: fallbackUserId,
+              cashRegisterId: openRegister?.id || null,
+              subtotal: sale.subtotal,
+              discount: sale.discount || 0,
+              total: sale.total,
+              status: "COMPLETED",
+              createdAt: sale.createdAt ? new Date(sale.createdAt) : new Date(),
+              items: {
+                create: (sale.items || []).map((it: any) => ({
+                  productId: it.productId,
+                  quantity: it.quantity,
+                  unitPrice: it.unitPrice,
+                  total: it.total,
+                })),
+              },
+              payments: {
+                create: (sale.payments || []).map((pm: any) => ({
+                  amount: pm.amount,
+                  paymentMethod: pm.method,
+                })),
+              },
+            },
+          });
+
           await adjustProductStockWithParent(
-            prisma,
+            tx,
             (sale.items || []).map((it: any) => ({
               productId: it.productId,
               quantity: Number(it.quantity || 0),
             })),
             "DECREMENT"
           );
-        } catch (stockErr) {
-          console.warn(`[PDV Sync Sales] Não foi possível decrementar estoque da venda ${sale.localId}:`, stockErr);
-        }
+        }, { maxWait: 15000, timeout: 30000 });
 
         syncedIds.push(sale.localId);
       } catch (saleErr) {

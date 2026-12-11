@@ -7,11 +7,15 @@ export default function CollectorPage() {
   const [authorizedInvoices, setAuthorizedInvoices] = useState<any[]>([]);
 
   useEffect(() => {
-    const saved = localStorage.getItem("radarInvoices");
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      setAuthorizedInvoices(parsed.filter((i: any) => i.status === "AUTHORIZED_FOR_COLLECTOR"));
-    }
+    try {
+      const saved = localStorage.getItem("radarInvoices");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setAuthorizedInvoices(parsed.filter((i: any) => i.status === "AUTHORIZED_FOR_COLLECTOR"));
+        }
+      }
+    } catch {}
   }, []);
 
   const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
@@ -66,13 +70,17 @@ export default function CollectorPage() {
       alert("Recebimento finalizado e enviado para auditoria!");
       
       // Remove from localStorage
-      const saved = localStorage.getItem("radarInvoices");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const updated = parsed.filter((i: any) => i.id !== selectedInvoice.id);
-        localStorage.setItem("radarInvoices", JSON.stringify(updated));
-        setAuthorizedInvoices(updated.filter((i: any) => i.status === "AUTHORIZED_FOR_COLLECTOR"));
-      }
+      try {
+        const saved = localStorage.getItem("radarInvoices");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            const updated = parsed.filter((i: any) => i.id !== selectedInvoice.id);
+            localStorage.setItem("radarInvoices", JSON.stringify(updated));
+            setAuthorizedInvoices(updated.filter((i: any) => i.status === "AUTHORIZED_FOR_COLLECTOR"));
+          }
+        }
+      } catch {}
 
       setSelectedInvoice(null);
       setScannedItems([]);

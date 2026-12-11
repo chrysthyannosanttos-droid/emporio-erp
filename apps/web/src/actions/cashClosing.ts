@@ -250,27 +250,32 @@ export async function openCashRegisterSessionAction(initialValue = 0) {
       return { success: false, registerId: null };
     }
 
-    const existingOpen = await prisma.cashRegister.findFirst({
-      where: { companyId: session.companyId, status: "OPEN" },
-      orderBy: { openingTime: "desc" },
-    });
+    const companyId = session.companyId;
+    const operatorId = session.userId;
 
-    if (existingOpen) {
-      return {
-        success: true,
-        registerId: existingOpen.id,
-        openingTime: existingOpen.openingTime.toISOString(),
-      };
-    }
+    const created = await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `SELECT pg_advisory_xact_lock(hashtext($1))`,
+        `cash-open:${companyId}`
+      );
+      const existingOpen = await tx.cashRegister.findFirst({
+        where: { companyId, status: "OPEN" },
+        orderBy: { openingTime: "desc" },
+      });
 
-    const created = await prisma.cashRegister.create({
-      data: {
-        companyId: session.companyId,
-        operatorId: session.userId,
-        initialValue,
-        status: "OPEN",
-        openingTime: new Date(),
-      },
+      if (existingOpen) {
+        return existingOpen;
+      }
+
+      return tx.cashRegister.create({
+        data: {
+          companyId,
+          operatorId,
+          initialValue,
+          status: "OPEN",
+          openingTime: new Date(),
+        },
+      });
     });
 
     revalidatePath("/");
@@ -282,6 +287,58 @@ export async function openCashRegisterSessionAction(initialValue = 0) {
   } catch (error: any) {
     console.error("Erro ao registrar abertura de caixa:", error);
     return { success: false, registerId: null };
+  }
+}
+
+export async function registerCashMovementAction(data: {
+  type: "SANGRIA" | "SUPRIMENTO";
+  amount: number;
+  description?: string;
+}) {
+  try {
+    const session = await getSession();
+    if (!session?.companyId || !session?.userId) {
+      return { error: "Não autenticado" };
+    }
+
+    const amount = Number(data.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { error: "Valor inválido" };
+    }
+
+    let openReg = await prisma.cashRegister.findFirst({
+      where: { companyId: session.companyId, status: "OPEN" },
+      orderBy: { openingTime: "desc" },
+    });
+
+    if (!openReg) {
+      openReg = await prisma.cashRegister.create({
+        data: {
+          companyId: session.companyId,
+          operatorId: session.userId,
+          initialValue: 0,
+          status: "OPEN",
+          openingTime: new Date(),
+        },
+      });
+    }
+
+    const movement = await prisma.cashMovement.create({
+      data: {
+        cashRegisterId: openReg.id,
+        userId: session.userId,
+        type: data.type,
+        amount,
+        description: data.description || (data.type === "SANGRIA" ? "Sangria" : "Suprimento"),
+      },
+    });
+
+    revalidatePath("/");
+    revalidatePath("/finance/cash-closings");
+    return { success: true, movementId: movement.id };
+  } catch (error: any) {
+    console.error("Erro ao registrar movimentação de caixa:", error);
+    return { error: error.message || "Falha ao registrar movimentação de caixa" };
   }
 }
 

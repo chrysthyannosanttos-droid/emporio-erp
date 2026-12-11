@@ -651,7 +651,7 @@ export async function recordProduction(input: {
           user: { select: { id: true, name: true, role: true, email: true } },
         },
       });
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/production");
     revalidatePath("/stock");

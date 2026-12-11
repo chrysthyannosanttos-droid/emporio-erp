@@ -2,10 +2,14 @@
 
 import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
+import { getSession } from "@/lib/session";
 
 export async function getCampaigns() {
   try {
+    const session = await getSession();
+    if (!session?.companyId) return { error: "Não autorizado", campaigns: [] };
     const campaigns = await prisma.campaign.findMany({
+      where: { companyId: session.companyId },
       include: {
         product: true,
       },
@@ -28,9 +32,9 @@ export async function createCampaign(data: {
   productId?: string;
 }) {
   try {
-    const company = await prisma.company.findFirst();
-    const companyId = company?.id;
-    if (!companyId) return { error: "Empresa não cadastrada." };
+    const session = await getSession();
+    const companyId = session?.companyId;
+    if (!companyId) return { error: "Não autorizado." };
 
     const campaign = await prisma.campaign.create({
       data: {
@@ -55,8 +59,10 @@ export async function createCampaign(data: {
 
 export async function toggleCampaignStatus(id: string, active: boolean) {
   try {
-    await prisma.campaign.update({
-      where: { id },
+    const session = await getSession();
+    if (!session?.companyId) return { error: "Não autorizado." };
+    await prisma.campaign.updateMany({
+      where: { id, companyId: session.companyId },
       data: { active }
     });
     revalidatePath("/crm");

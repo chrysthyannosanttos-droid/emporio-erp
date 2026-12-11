@@ -32,7 +32,9 @@ export async function updatePickingItemStatus(itemId: string, pickedQty: number)
     const session = await getSession();
     if (!session?.companyId) return { error: "Não autorizado" };
 
-    const item = await prisma.pickingListItem.findUnique({ where: { id: itemId } });
+    const item = await prisma.pickingListItem.findFirst({
+      where: { id: itemId, pickingList: { companyId: session.companyId } },
+    });
     if (!item) return { error: "Item não encontrado" };
 
     const status = pickedQty >= item.quantity ? "PICKED" : pickedQty > 0 ? "DIVERGENT" : "PENDING";

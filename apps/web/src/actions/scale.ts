@@ -215,20 +215,18 @@ export async function toggleProductScale(productId: string, sendToScale: boolean
 
   try {
     const session = await getSession();
-    let companyId = session?.companyId;
-    if (!companyId) {
-      const comp = await prisma.company.findFirst();
-      companyId = comp?.id;
-    }
+    const companyId = session?.companyId;
+    if (!companyId) return { error: "Não autorizado." };
 
-    const updated = await prisma.product.update({
-      where: { id: productId },
+    const result = await prisma.product.updateMany({
+      where: { id: productId, companyId },
       data: { sendToScale }
     });
+    if (result.count === 0) return { error: "Produto não encontrado." };
 
     revalidatePath("/scales");
     revalidatePath("/stock");
-    return { success: true, product: updated };
+    return { success: true };
   } catch (err: any) {
     return { error: err.message || "Erro ao atualizar produto para balança" };
   }
@@ -248,14 +246,11 @@ export async function updateProductScaleInfo(data: {
 
   try {
     const session = await getSession();
-    let companyId = session?.companyId;
-    if (!companyId) {
-      const comp = await prisma.company.findFirst();
-      companyId = comp?.id;
-    }
+    const companyId = session?.companyId;
+    if (!companyId) return { error: "Não autorizado." };
 
     // Se informou código, verifica se já existe outro produto com esse código na empresa
-    if (data.internalCode && companyId) {
+    if (data.internalCode) {
       const existing = await prisma.product.findFirst({
         where: {
           companyId,
@@ -268,8 +263,8 @@ export async function updateProductScaleInfo(data: {
       }
     }
 
-    await prisma.product.update({
-      where: { id: data.productId },
+    await prisma.product.updateMany({
+      where: { id: data.productId, companyId },
       data: {
         internalCode: data.internalCode.trim() || null,
         scaleDays: data.scaleDays !== undefined ? data.scaleDays : undefined,

@@ -753,7 +753,7 @@ export async function approveDigitalMenuOrder(orderId: string) {
           await deductOrderItemStock(tx, item);
         }
       }
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/ecommerce");
     revalidatePath("/stock");
@@ -821,7 +821,7 @@ export async function rejectDigitalMenuOrder(orderId: string, reason: string) {
           rejectionReason: reason?.trim() || "Recusado pela loja",
         },
       });
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/ecommerce");
     revalidatePath("/stock");
@@ -891,7 +891,7 @@ export async function advanceDigitalMenuOrderStatus(orderId: string, nextStatus:
         where: { id: order.id },
         data: { status: nextStatus },
       });
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/ecommerce");
     revalidatePath("/stock");
@@ -974,7 +974,7 @@ export async function deleteDigitalMenuOrders(orderIds: string[]) {
       await tx.order.deleteMany({
         where: { id: { in: foundIds }, companyId: session.companyId },
       });
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     try {
       const { logAudit } = await import("./audit");

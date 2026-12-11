@@ -787,7 +787,7 @@ export async function bulkUpdateSalesAdmin(input: {
         }
         updated++;
       }
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     await logAudit({
       operation: "SALE_BULK_EDIT",

@@ -165,7 +165,12 @@ function getCandidateCachePaths() {
 export async function getPurchasesBySupplierReport(
   filters: PurchasesReportFilter = {}
 ): Promise<PurchasesReportResult> {
-  const company = await resolveActiveCompany();
+  const { getSession } = await import("@/lib/session");
+  const session = await getSession();
+  if (!session?.companyId) {
+    throw new Error("Não autorizado.");
+  }
+  const company = await prisma.company.findUnique({ where: { id: session.companyId } });
   if (!company) {
     throw new Error("Empresa ativa não identificada na sessão.");
   }

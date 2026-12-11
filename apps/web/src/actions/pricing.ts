@@ -3,6 +3,7 @@
 import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
 import { recordPriceChange } from "./labels";
+import { getSession } from "@/lib/session";
 
 export async function calculateSuggestedPrice(data: {
   productId: string;
@@ -11,8 +12,10 @@ export async function calculateSuggestedPrice(data: {
   desiredMargin: number; // e.g. 0.25 for 25% profit
 }) {
   try {
-    const product = await prisma.product.findUnique({
-      where: { id: data.productId }
+    const session = await getSession();
+    if (!session?.companyId) return { error: "Não autorizado" };
+    const product = await prisma.product.findFirst({
+      where: { id: data.productId, companyId: session.companyId }
     });
 
     if (!product) return { error: "Produto não encontrado" };
@@ -98,8 +101,10 @@ export async function getAIPricingSuggestion(productName: string, cost: number) 
 
 export async function applyNewPrice(productId: string, price: number) {
   try {
-    const existing = await prisma.product.findUnique({
-      where: { id: productId },
+    const session = await getSession();
+    if (!session?.companyId) return { error: "Não autorizado" };
+    const existing = await prisma.product.findFirst({
+      where: { id: productId, companyId: session.companyId },
       include: { category: true },
     });
     if (!existing) return { error: "Produto não encontrado" };

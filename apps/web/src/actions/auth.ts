@@ -375,7 +375,7 @@ export async function login(formData: FormData) {
     }
   }
 
-  // Se o usuário digitou "caixa" ou "operador", cria ou garante o caixa na empresa do subdomínio (ou principal)
+  // Se o usuário digitou "caixa" ou "operador", localiza o operador na empresa e exige senha válida
   if (username.toLowerCase() === "caixa" || username.toLowerCase() === "operador" || username === "1") {
     try {
       const company =
@@ -386,40 +386,31 @@ export async function login(formData: FormData) {
         (await prisma.company.findFirst({ where: { document: "65.522.409/0001-13" } })) ||
         (await prisma.company.findFirst());
       if (company) {
-        let cashier = await prisma.user.findFirst({
-          where: { role: "OPERATOR", companyId: company.id }
+        const cashier = await prisma.user.findFirst({
+          where: { role: "OPERATOR", companyId: company.id, active: true }
         });
-        if (!cashier) {
-          const defaultHash = await bcrypt.hash("123456", 10);
-          const slugPart = (company.slug || company.id.slice(0, 6)).replace(/[^a-z0-9]/gi, "");
-          cashier = await prisma.user.create({
-            data: {
-              name: "Operador de Caixa",
-              email: `caixa@${slugPart}.com`,
-              password: defaultHash,
-              pin: "1234",
-              role: "OPERATOR",
-              companyId: company.id,
-              active: true
-            }
+        if (cashier) {
+          const passwordValid = await bcrypt.compare(password, cashier.password).catch(() => false);
+          if (!passwordValid) {
+            return { error: "Senha incorreta para o operador de caixa." };
+          }
+          const sessionToken = crypto.randomUUID();
+          await prisma.user.update({
+            where: { id: cashier.id },
+            data: { activeSessionToken: sessionToken, lastLogin: new Date() },
           });
-        }
-        const sessionToken = crypto.randomUUID();
-        await prisma.user.update({
-          where: { id: cashier.id },
-          data: { activeSessionToken: sessionToken, lastLogin: new Date() },
-        });
 
-        await createSession({
-          userId: cashier.id,
-          name: cashier.name,
-          role: cashier.role,
-          companyId: cashier.companyId,
-          companyName: company.name,
-          isSuperAdmin: false,
-          sessionToken,
-        });
-        return { success: true, redirectUrl: "/pdv" };
+          await createSession({
+            userId: cashier.id,
+            name: cashier.name,
+            role: cashier.role,
+            companyId: cashier.companyId,
+            companyName: company.name,
+            isSuperAdmin: false,
+            sessionToken,
+          });
+          return { success: true, redirectUrl: "/pdv" };
+        }
       }
     } catch (e) {
       console.error("Erro ao autenticar operador:", e);
@@ -609,20 +600,19 @@ export async function validateActiveSession(): Promise<{
  */
 export async function switchToMaster() {
   try {
-    let sysUser = await prisma.systemUser.findFirst({
+    const currentSession = await getSession();
+    if (!currentSession || (!currentSession.isSuperAdmin && currentSession.role !== "SUPER_ADMIN")) {
+      return { error: "Apenas Super Admin autenticado pode acessar o Painel Master." };
+    }
+
+    const sysUser = await prisma.systemUser.findFirst({
+      where: { id: currentSession.userId, active: true },
+    }) || await prisma.systemUser.findFirst({
       where: { active: true },
     });
 
     if (!sysUser) {
-      sysUser = await prisma.systemUser.create({
-        data: {
-          name: "Cristiano",
-          email: "cristiano@cybertechapp.com.br",
-          password: await bcrypt.hash("1234", 10),
-          role: "SUPER_ADMIN",
-          active: true,
-        },
-      });
+      return { error: "Usuário Master não encontrado." };
     }
 
     const sessionToken = crypto.randomUUID();
@@ -651,8 +641,8 @@ export async function switchToMaster() {
 export async function switchToTenant(targetCompanyId?: string) {
   try {
     const session = await getSession();
-    if (!session?.isSuperAdmin && session?.role !== "ADMIN" && !session?.name?.toLowerCase().includes("cristiano")) {
-      return { error: "Apenas Super Admin ou Administradores Master podem alternar para empresas clientes." };
+    if (!session || (!session.isSuperAdmin && session.role !== "SUPER_ADMIN")) {
+      return { error: "Apenas Super Admin pode alternar para empresas clientes." };
     }
 
     const company = targetCompanyId

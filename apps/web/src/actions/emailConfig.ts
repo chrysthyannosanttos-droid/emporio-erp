@@ -170,7 +170,7 @@ export async function saveEmailConfig(data: {
 /**
  * Cria o transporte nodemailer a partir das configurações da empresa
  */
-async function getTransporterForCompany(companyId: string): Promise<{
+export async function getTransporterForCompany(companyId: string): Promise<{
   transporter: Transporter;
   config: SmtpEmailConfig;
 }> {
@@ -189,7 +189,12 @@ async function getTransporterForCompany(companyId: string): Promise<{
     );
   }
 
-  const config: SmtpEmailConfig = JSON.parse(mod.config);
+  let config: SmtpEmailConfig;
+  try {
+    config = JSON.parse(mod.config);
+  } catch {
+    throw new Error("Configuração SMTP salva em formato inválido. Reconfigure em Configurações > E-mail & Disparos.");
+  }
   if (!config.smtpHost || !config.smtpUser || !config.smtpPass) {
     throw new Error(
       "Credenciais de SMTP incompletas. Preencha Servidor, Usuário e Senha de App."

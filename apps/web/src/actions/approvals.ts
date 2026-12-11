@@ -59,8 +59,14 @@ export async function saveApprovalRule(data: {
 
     let rule;
     if (data.id) {
+      const existingRule = await prisma.approvalRule.findFirst({
+        where: { id: data.id, companyId: session.companyId },
+      });
+      if (!existingRule) {
+        return { error: "Regra de alçada não encontrada." };
+      }
       rule = await prisma.approvalRule.update({
-        where: { id: data.id },
+        where: { id: existingRule.id },
         data: {
           operation: data.operation,
           name: data.name,

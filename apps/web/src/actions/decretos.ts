@@ -33,14 +33,7 @@ export async function searchNcmAndDecretos(query: string, filterRegra?: string) 
  */
 export async function getCompanyProductsByDecreto() {
   const session = await getSession();
-  let companyId = session?.companyId;
-
-  if (!companyId) {
-    const agrobelem = await prisma.company.findFirst({
-      where: { document: "65.522.409/0001-13" },
-    });
-    companyId = agrobelem?.id || (await prisma.company.findFirst())?.id;
-  }
+  const companyId = session?.companyId;
 
   if (!companyId) return { products: [] };
 
@@ -98,16 +91,9 @@ export async function getCompanyProductsByDecreto() {
 export async function applyNcmToProduct(productId: string, ncmConfig: { ncm: string; cest?: string | null; csosn: string; cfop: string }) {
   try {
     const session = await getSession();
-    let companyId = session?.companyId;
+    const companyId = session?.companyId;
 
-    if (!companyId) {
-      const agrobelem = await prisma.company.findFirst({
-        where: { document: "65.522.409/0001-13" },
-      });
-      companyId = agrobelem?.id || (await prisma.company.findFirst())?.id;
-    }
-
-    if (!companyId) return { error: "Empresa não identificada." };
+    if (!companyId) return { error: "Não autorizado." };
 
     const updated = await prisma.product.update({
       where: { id: productId, companyId },

@@ -1,12 +1,28 @@
 "use server";
 
 import { prisma } from "@emporio/database";
-import { resolveActiveCompany } from "@/lib/tenant";
+import { getSession } from "@/lib/session";
+
+function escapeXmlValue(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
 
 export async function generateSpedAndXmlData(competencia: string) {
   try {
-    const company = await resolveActiveCompany();
-    const companyFilter = company?.id ? { companyId: company.id } : {};
+    const session = await getSession();
+    if (!session?.companyId) {
+      return { success: false, error: "Não autorizado." };
+    }
+    const company = await prisma.company.findUnique({ where: { id: session.companyId } });
+    if (!company) {
+      return { success: false, error: "Empresa não encontrada." };
+    }
+    const companyFilter = { companyId: company.id };
     const [invoices, products, sales, fiscal] = await Promise.all([
       prisma.invoice.findMany({
         where: companyFilter,
@@ -138,6 +154,7 @@ export async function generateSpedAndXmlData(competencia: string) {
 
     const spedTxt = lines.join("\r\n");
 
+    const xmlCompanyName = escapeXmlValue(companyName);
     // Geração do Lote XML consolidado (NF-e / NFC-e do período)
     const xmlDocs = (invoices.length > 0 ? invoices : sales.slice(0, 20)).map((doc: any, idx: number) => {
       const key = doc.accessKey || `352610${cnpj}65001000000${String(idx + 1).padStart(3, "0")}1000001000`;
@@ -162,7 +179,7 @@ export async function generateSpedAndXmlData(competencia: string) {
         </ide>
         <emit>
           <CNPJ>${cnpj}</CNPJ>
-          <xNome>${companyName}</xNome>
+          <xNome>${xmlCompanyName}</xNome>
         </emit>
         <total>
           <ICMSTot>
@@ -182,7 +199,7 @@ export async function generateSpedAndXmlData(competencia: string) {
     });
 
     const xmlBatchContent = `<?xml version="1.0" encoding="UTF-8"?>
-<LoteContabilCybertech competencia="${competencia}" cnpj="${cnpj}" razaoSocial="${companyName}" geradoEm="${new Date().toISOString()}" totalDocumentos="${xmlDocs.length}" valorTotal="${totalFiscal.toFixed(2)}">
+<LoteContabilCybertech competencia="${competencia}" cnpj="${cnpj}" razaoSocial="${xmlCompanyName}" geradoEm="${new Date().toISOString()}" totalDocumentos="${xmlDocs.length}" valorTotal="${totalFiscal.toFixed(2)}">
 ${xmlDocs.join("\n")}
 </LoteContabilCybertech>`;
 
@@ -202,5 +219,103 @@ ${xmlDocs.join("\n")}
     };
   } catch (err: any) {
     return { success: false, error: err.message || "Erro ao gerar arquivos contábeis" };
+  }
+}
+
+export async function sendAccountingPackageEmailAction(params: {
+  competencia: string;
+  toEmail: string;
+  ccEmail?: string;
+  includeSped?: boolean;
+  includeXmlBatch?: boolean;
+}): Promise<{ success: boolean; messageId?: string; files?: string[]; error?: string }> {
+  try {
+    const session = await getSession();
+    if (!session?.companyId) {
+      return { success: false, error: "Não autorizado." };
+    }
+
+    const toEmail = params.toEmail?.trim();
+    if (!toEmail || !toEmail.includes("@")) {
+      return { success: false, error: "E-mail da contabilidade inválido." };
+    }
+
+    const res = await generateSpedAndXmlData(params.competencia);
+    if (!res.success) {
+      return { success: false, error: res.error || "Falha ao gerar arquivos contábeis." };
+    }
+
+    const attachments: Array<{ filename: string; content: string }> = [];
+    const files: string[] = [];
+
+    if (params.includeSped !== false && res.spedFilename && res.spedContent) {
+      attachments.push({ filename: res.spedFilename, content: res.spedContent });
+      files.push(res.spedFilename);
+    }
+    if (params.includeXmlBatch !== false && res.xmlFilename && res.xmlContent) {
+      attachments.push({ filename: res.xmlFilename, content: res.xmlContent });
+      files.push(res.xmlFilename);
+    }
+
+    if (attachments.length === 0) {
+      return { success: false, error: "Nenhum arquivo selecionado para envio." };
+    }
+
+    const nodemailer = await import("nodemailer");
+    let transporter: any = null;
+    let senderFrom = "";
+
+    try {
+      const { getTransporterForCompany } = await import("./emailConfig");
+      const cfg = await getTransporterForCompany(session.companyId);
+      transporter = cfg.transporter;
+      senderFrom = `"${cfg.config.senderName || res.companyName}" <${cfg.config.senderEmail || cfg.config.smtpUser}>`;
+    } catch {
+      const smtpUser = process.env.SMTP_USER;
+      const smtpPass = process.env.SMTP_PASS;
+      if (smtpUser && smtpPass) {
+        const smtpHost = process.env.SMTP_HOST || "smtp.gmail.com";
+        const smtpPort = Number(process.env.SMTP_PORT || 465);
+        transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: { user: smtpUser, pass: smtpPass },
+          tls: { rejectUnauthorized: false },
+        });
+        senderFrom = `"${res.companyName} (Sistema)" <${process.env.SMTP_FROM || smtpUser}>`;
+      }
+    }
+
+    if (!transporter) {
+      return {
+        success: false,
+        error: "SMTP não configurado. Configure em Configurações > E-mail & Disparos antes de enviar.",
+      };
+    }
+
+    const info = await transporter.sendMail({
+      from: senderFrom,
+      to: toEmail,
+      ...(params.ccEmail?.trim() ? { cc: params.ccEmail.trim() } : {}),
+      subject: `Pacote Contábil ${params.competencia} — ${res.companyName} (CNPJ ${res.cnpj})`,
+      text: [
+        `Prezado(a),`,
+        ``,
+        `Segue em anexo o pacote contábil da competência ${params.competencia} da empresa ${res.companyName} (CNPJ: ${res.cnpj}).`,
+        `- Documentos fiscais: ${res.documentsCount}`,
+        `- Produtos inventariados: ${res.productsCount}`,
+        `- Arquivos anexados: ${files.join(", ")}`,
+      ].join("\n"),
+      attachments,
+    });
+
+    return {
+      success: true,
+      messageId: info?.messageId || "",
+      files,
+    };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Falha ao enviar e-mail para contabilidade." };
   }
 }

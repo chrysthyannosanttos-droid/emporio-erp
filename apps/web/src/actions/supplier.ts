@@ -378,8 +378,8 @@ export async function deleteSupplier(id: string) {
       return { error: "Não autorizado" };
     }
 
-    await prisma.supplier.update({
-      where: { id },
+    await prisma.supplier.updateMany({
+      where: { id, companyId: session.companyId },
       data: { status: "INACTIVE" },
     });
 

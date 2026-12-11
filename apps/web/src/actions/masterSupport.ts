@@ -32,7 +32,7 @@ function getErrMessage(err: unknown, fallback = "Erro inesperado."): string {
 async function requireMasterSupportSession(): Promise<SessionPayload | null> {
   const session = await getSession();
   if (!session) return null;
-  if (!session.isSuperAdmin && session.role !== "ADMIN") return null;
+  if (!session.isSuperAdmin && session.role !== "SUPER_ADMIN") return null;
   return session;
 }
 

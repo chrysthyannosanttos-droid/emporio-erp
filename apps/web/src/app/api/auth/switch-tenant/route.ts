@@ -6,9 +6,9 @@ import bcrypt from "bcryptjs";
 export async function GET(request: NextRequest) {
   try {
     const session = await getSession();
-    if (!session || (!session.isSuperAdmin && session.role !== "ADMIN")) {
+    if (!session || (!session.isSuperAdmin && session.role !== "SUPER_ADMIN")) {
       return NextResponse.json(
-        { error: "Apenas Super Admin ou Administradores podem acessar empresas clientes." },
+        { error: "Apenas Super Admin pode acessar empresas clientes." },
         { status: 403 }
       );
     }

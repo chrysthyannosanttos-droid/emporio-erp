@@ -900,40 +900,28 @@ export async function verifyPdvPin(data: { userId?: string; userName?: string; p
   try {
     const session = await getSession();
     const companyId = session?.companyId;
+    if (!companyId) {
+      return { success: false, error: "Não autorizado." };
+    }
 
     let user: any = null;
     const searchVal = data.userName?.trim();
 
     if (data.userId) {
-      user = await prisma.user.findUnique({ where: { id: data.userId } });
+      user = await prisma.user.findFirst({ where: { id: data.userId, companyId } });
     } else if (searchVal) {
       user = await prisma.user.findFirst({
         where: {
+          companyId,
           OR: [
             { name: { equals: searchVal, mode: "insensitive" } },
             { email: { equals: searchVal, mode: "insensitive" } },
           ],
-          ...(companyId ? { companyId } : {}),
         },
       });
-
-      if (!user) {
-        user = await prisma.user.findFirst({
-          where: {
-            OR: [
-              { name: { equals: searchVal, mode: "insensitive" } },
-              { email: { equals: searchVal, mode: "insensitive" } },
-            ],
-          },
-        });
-      }
     }
 
     if (!user) {
-      // Fallback para PIN padrão de teste em ambiente offline ou de demonstração
-      if (data.pin === "1234") {
-        return { success: true, verified: true, role: "OPERATOR", userName: searchVal || "Operador" };
-      }
       return { success: false, error: "Usuário não localizado." };
     }
 

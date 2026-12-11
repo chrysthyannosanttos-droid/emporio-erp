@@ -1143,7 +1143,7 @@ export async function settleEmployeeCrediario(input: {
       }
 
       return { settledCount: pendingTxs.length, settledAmount };
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/finance");
     revalidatePath("/customers");

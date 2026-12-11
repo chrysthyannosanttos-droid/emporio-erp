@@ -54,6 +54,8 @@ export async function GET(req: NextRequest) {
       if (auth !== `Bearer ${cronSecret}`) {
         return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
       }
+    } else if (process.env.NODE_ENV === "production" && !req.headers.get("x-vercel-cron")) {
+      return NextResponse.json({ error: "CRON_SECRET não configurado." }, { status: 401 });
     }
 
     const smtpHost = process.env.SMTP_HOST || "smtp.gmail.com";
@@ -85,7 +87,7 @@ export async function GET(req: NextRequest) {
       include: { company: true },
     });
 
-    const results: Array<{ company: string; to: string; invoices: number; salesTotal: number; sent: boolean }> = [];
+    const results: Array<{ company: string; to: string; invoices: number; salesTotal: number; sent: boolean; error?: string }> = [];
 
     for (const fiscal of fiscalConfigs) {
       let accountantEmail = "";
@@ -280,34 +282,46 @@ export async function GET(req: NextRequest) {
       const zipBuf = buildZipBuffer(zipEntries);
       const compTitle = fiscal.companyName || fiscal.company?.name || "EMPRESA";
 
-      await transporter.sendMail({
-        from: `"${compTitle} (Sistema)" <${smtpFrom}>`,
-        to: accountantEmail,
-        subject: `Fechamento Fiscal ${period.label} — XMLs e Relatório de Vendas (${compTitle})`,
-        text: [
-          `Prezado(a) ${accountantName},`,
-          "",
-          `Segue em anexo o fechamento automático mensal referente a ${period.label} da empresa ${compTitle} (CNPJ: ${fiscal.cnpj || fiscal.company?.document || ""}):`,
-          `- Notas fiscais emitidas (XML): ${invoices.length}`,
-          `- Vendas concluídas no PDV: ${sales.length} (Total: R$ ${salesTotal.toFixed(2).replace(".", ",")})`,
-          "",
-          "Enviado automaticamente todo dia 01 pelo sistema Cybertech RP.",
-        ].join("\n"),
-        attachments: [
-          {
-            filename: `FECHAMENTO_${period.slug}_${cnpjClean}.zip`,
-            content: zipBuf,
-          },
-        ],
-      });
+      try {
+        await transporter.sendMail({
+          from: `"${compTitle} (Sistema)" <${smtpFrom}>`,
+          to: accountantEmail,
+          subject: `Fechamento Fiscal ${period.label} — XMLs e Relatório de Vendas (${compTitle})`,
+          text: [
+            `Prezado(a) ${accountantName},`,
+            "",
+            `Segue em anexo o fechamento automático mensal referente a ${period.label} da empresa ${compTitle} (CNPJ: ${fiscal.cnpj || fiscal.company?.document || ""}):`,
+            `- Notas fiscais emitidas (XML): ${invoices.length}`,
+            `- Vendas concluídas no PDV: ${sales.length} (Total: R$ ${salesTotal.toFixed(2).replace(".", ",")})`,
+            "",
+            "Enviado automaticamente todo dia 01 pelo sistema Cybertech RP.",
+          ].join("\n"),
+          attachments: [
+            {
+              filename: `FECHAMENTO_${period.slug}_${cnpjClean}.zip`,
+              content: zipBuf,
+            },
+          ],
+        });
 
-      results.push({
-        company: compTitle,
-        to: accountantEmail,
-        invoices: invoices.length,
-        salesTotal: Number(salesTotal.toFixed(2)),
-        sent: true,
-      });
+        results.push({
+          company: compTitle,
+          to: accountantEmail,
+          invoices: invoices.length,
+          salesTotal: Number(salesTotal.toFixed(2)),
+          sent: true,
+        });
+      } catch (mailErr: any) {
+        console.error(`[Cron Contabilidade] Falha ao enviar para ${compTitle} (${accountantEmail}):`, mailErr);
+        results.push({
+          company: compTitle,
+          to: accountantEmail,
+          invoices: invoices.length,
+          salesTotal: Number(salesTotal.toFixed(2)),
+          sent: false,
+          error: mailErr?.message || "Erro no envio SMTP",
+        });
+      }
     }
 
     return NextResponse.json({

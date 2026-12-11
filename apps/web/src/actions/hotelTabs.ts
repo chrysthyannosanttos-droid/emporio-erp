@@ -713,7 +713,7 @@ export async function closeRoomTabFutureSale(input: {
       });
 
       return sale;
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/comandas");
     revalidatePath("/pdv");

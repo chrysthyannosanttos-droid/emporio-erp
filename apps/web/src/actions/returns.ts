@@ -2,11 +2,15 @@
 
 import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
+import { getSession } from "@/lib/session";
 
 export async function findSaleForReturn(query: string) {
   try {
+    const session = await getSession();
+    if (!session?.companyId) return { error: "Não autorizado." };
     const sale = await prisma.sale.findFirst({
       where: {
+        companyId: session.companyId,
         OR: [
           { id: query },
           { invoiceId: query }
@@ -45,8 +49,15 @@ export async function processReturn(data: {
   companyId: string;
 }) {
   try {
-    // 1. Validate customer registration
-    const customer = await prisma.customer.findUnique({ where: { id: data.customerId } });
+    const session = await getSession();
+    if (!session?.companyId || !session?.userId) {
+      return { error: "Não autorizado." };
+    }
+    const companyId = session.companyId;
+    const userId = session.userId;
+
+    // 1. Validate customer registration within the company
+    const customer = await prisma.customer.findFirst({ where: { id: data.customerId, companyId } });
     if (!customer) return { error: "Cliente não encontrado." };
     if (!customer.document) {
       return { error: "Cliente com cadastro incompleto. É necessário informar o CPF/CNPJ para gerar o Vale-Crédito." };
@@ -59,8 +70,8 @@ export async function processReturn(data: {
         data: {
           saleId: data.saleId,
           customerId: data.customerId,
-          companyId: data.companyId,
-          userId: data.userId,
+          companyId,
+          userId,
           totalAmount: data.totalAmount,
           reason: data.reason,
           creditApplied: true,
@@ -128,7 +139,7 @@ export async function processReturn(data: {
           accessKey: Array.from({length: 44}, () => Math.floor(Math.random() * 10)).join(''),
           status: "AUTHORIZED",
           environment: "producao",
-          companyId: data.companyId,
+          companyId,
           orderId: data.saleId // Link to original sale order if any, or leave as is
         }
       });
@@ -139,7 +150,7 @@ export async function processReturn(data: {
       });
 
       return { returnId: returnRecord.id, invoice: mockInvoice };
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/returns");
     revalidatePath("/losses");

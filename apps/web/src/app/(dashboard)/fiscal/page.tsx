@@ -44,7 +44,7 @@ import {
   cancelZeroValueInvoicesAction,
   autoFixPendingInvoicesNcmAction,
 } from "@/actions/invoice";
-import { generateSpedAndXmlData } from "@/actions/accounting";
+import { generateSpedAndXmlData, sendAccountingPackageEmailAction } from "@/actions/accounting";
 
 interface AccountingScheduleConfig {
   enabled: boolean;
@@ -326,18 +326,21 @@ export default function FiscalPage() {
     }
     setSendingEmail(true);
     setError("");
-    const res = await generateSpedAndXmlData(competencia);
+    const res = await sendAccountingPackageEmailAction({
+      competencia,
+      toEmail: schedule.accountantEmail,
+      ccEmail: schedule.ccEmail || undefined,
+      includeSped: schedule.includeSped,
+      includeXmlBatch: schedule.includeXmlBatch,
+    });
     setSendingEmail(false);
 
     if (!res.success) {
-      setError(res.error || "Falha ao preparar arquivos para envio.");
+      setError(res.error || "Falha ao enviar pacote contábil por e-mail.");
       return;
     }
 
-    const filesIncluded: string[] = [];
-    if (schedule.includeSped && res.spedFilename) filesIncluded.push(res.spedFilename);
-    if (schedule.includeXmlBatch && res.xmlFilename) filesIncluded.push(res.xmlFilename);
-
+    const filesIncluded = res.files || [];
     const newLog: AccountingSendLog = {
       id: `log-${Date.now()}`,
       sentAt: new Date().toLocaleString("pt-BR", {
@@ -351,7 +354,7 @@ export default function FiscalPage() {
       toEmail: schedule.accountantEmail,
       ccEmail: schedule.ccEmail || "—",
       files: filesIncluded,
-      protocol: `CONT-${competencia.replace("-", "")}-${Math.floor(10000 + Math.random() * 90000)}`,
+      protocol: res.messageId || `SMTP-${competencia.replace("-", "")}-${Date.now()}`,
       triggerType: "ENVIO MANUAL",
       status: "ENVIADO E CONFIRMADO",
     };
@@ -364,8 +367,8 @@ export default function FiscalPage() {
     } catch {}
 
     setSuccess(
-      `✅ Aviso de Envio: Pacote Contábil (${filesIncluded.join(" + ")}) enviado para ${schedule.accountantEmail} com cópia para ${
-        schedule.ccEmail || "nenhum"
+      `✅ Pacote Contábil (${filesIncluded.join(" + ")}) enviado por e-mail para ${schedule.accountantEmail}${
+        schedule.ccEmail ? ` (cópia: ${schedule.ccEmail})` : ""
       }!`
     );
   };

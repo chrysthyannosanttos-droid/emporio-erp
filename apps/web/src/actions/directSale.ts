@@ -207,7 +207,7 @@ export async function createDirectSaleWithInvoiceAction(payload: {
       }
 
       return { sale: createdSale, boletosCount: generatedBoletos, deduplicated: false };
-    });
+    }, { maxWait: 20000, timeout: 60000 });
 
     let invoiceResult: any = null;
     let sefazAuthorized = false;

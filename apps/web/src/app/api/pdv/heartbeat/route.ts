@@ -14,7 +14,7 @@ export async function POST(req: Request) {
       where: { id: terminalId }
     });
 
-    if (!terminal || (token && terminal.token && terminal.token !== token)) {
+    if (!terminal || (terminal.token && terminal.token !== token)) {
       return NextResponse.json({ error: "Terminal inválido ou não autorizado" }, { status: 401 });
     }
 

@@ -212,7 +212,8 @@ export async function confirmStockEntry(data: {
     }
 
     // 2. Obter COI e Categorias para classificação inteligente
-    let coi = null;
+    const userId = session.userId as string;
+    let coi: any = null;
     if (data.coiId) {
       coi = await prisma.coi.findUnique({ where: { id: data.coiId } });
     }
@@ -234,198 +235,197 @@ export async function confirmStockEntry(data: {
     const escritCat = categories.find(c => c.name.toLowerCase().includes("escritório") || c.name.toLowerCase().includes("descartáveis"));
     const limpezCat = categories.find(c => c.name.toLowerCase().includes("limpeza") || c.name.toLowerCase().includes("higiene"));
 
-    // 3. Match/create products
-    const itemsToCreate = await Promise.all(data.items.map(async (item) => {
-      let productId = item.productId;
+    // 3..6 Executar criação/atualização de produtos, entrada, estoque, lotes, PO e COI em transação atômica
+    const entry = await prisma.$transaction(async (tx) => {
+      const itemsToCreate = await Promise.all(data.items.map(async (item) => {
+        let productId = item.productId;
 
-      // Try match by barcode first
-      if (!productId && item.barcode) {
-        const found = await prisma.product.findFirst({
-          where: { companyId: session.companyId, barcode: item.barcode }
-        });
-        if (found) productId = found.id;
-      }
-
-      // Try match by name
-      if (!productId && item.productName) {
-        const found = await prisma.product.findFirst({
-          where: {
-            companyId: session.companyId as string,
-            name: { contains: item.productName.substring(0, 20), mode: "insensitive" }
-          }
-        });
-        if (found) productId = found.id;
-      }
-
-      // Determinar categoria sugerida para itens de uso/comodato/ativo
-      let suggestedCatId: string | undefined = undefined;
-      const lowerName = (item.productName || "").toLowerCase();
-      if (isComodato || isAtivo) {
-        suggestedCatId = equipCat?.id;
-      } else if (isConsumo) {
-        if (
-          lowerName.includes("limp") || lowerName.includes("sanit") || lowerName.includes("sabao") ||
-          lowerName.includes("deterg") || lowerName.includes("desinf") || lowerName.includes("luva") ||
-          lowerName.includes("saco")
-        ) {
-          suggestedCatId = limpezCat?.id;
-        } else {
-          suggestedCatId = escritCat?.id;
+        // Try match by barcode first
+        if (!productId && item.barcode) {
+          const found = await tx.product.findFirst({
+            where: { companyId: session.companyId, barcode: item.barcode }
+          });
+          if (found) productId = found.id;
         }
-      }
 
-      // Create new product if not found
-      if (!productId) {
-        const saleUnit = item.unit || "UN";
-        const newProd = await prisma.product.create({
-          data: {
-            companyId: session.companyId as string,
-            name: item.productName,
-            barcode: item.barcode,
-            // Itens de comodato, uso/consumo e imobilizado não ganham markup de venda de balcão
-            price: isInternalOrAsset ? 0 : Number((item.unitCost * 1.3).toFixed(2)),
-            cost: item.unitCost,
-            unit: saleUnit,
-            unitSale: saleUnit,
-            unitPurchase: item.unitPurchase || saleUnit,
-            unitConvFactor: Number(item.unitConvFactor || 1),
-            ncm: item.ncm,
-            categoryId: suggestedCatId,
-          }
-        });
-        productId = newProd.id;
-      } else {
-        // Update cost and unit conversion settings of existing product
-        await prisma.product.update({
-          where: { id: productId },
-          data: {
-            cost: item.unitCost,
-            barcode: item.barcode || undefined,
-            unit: item.unit || undefined,
-            unitSale: item.unit || undefined,
-            ...(item.unitPurchase ? { unitPurchase: item.unitPurchase } : {}),
-            ...(item.unitConvFactor && Number(item.unitConvFactor) > 1
-              ? { unitConvFactor: Number(item.unitConvFactor) }
-              : {}),
-            ...(suggestedCatId ? { categoryId: suggestedCatId } : {})
-          }
-        });
-      }
-
-      return { productId, item };
-    }));
-
-    // 4. Create stock entry
-    const entry = await prisma.stockEntry.create({
-      data: {
-        companyId: session.companyId,
-        userId: session.userId,
-        supplierId: supplier?.id || null,
-        purchaseOrderId: data.purchaseOrderId || null,
-        invoiceNum: data.invoiceNum,
-        totalAmount: data.totalAmount,
-        entryDate: new Date(data.issueDate),
-        items: {
-          create: itemsToCreate.map(({ productId, item }) => ({
-            productId: productId!,
-            quantity: item.quantity,
-            unitCost: item.unitCost,
-            expirationDate: item.expirationDate ? new Date(item.expirationDate) : null,
-            batchNumber: item.batchNumber || null,
-          }))
+        // Try match by name
+        if (!productId && item.productName) {
+          const found = await tx.product.findFirst({
+            where: {
+              companyId: session.companyId as string,
+              name: { contains: item.productName.substring(0, 20), mode: "insensitive" }
+            }
+          });
+          if (found) productId = found.id;
         }
-      }
-    });
 
-    // 5. Update stock quantities (apenas para produtos de revenda ou quando o COI dita acréscimo comercial)
-    const shouldAddStock = coi?.stockMovement === "ADD" && !isComodato && !isAtivo;
-
-    for (const { productId, item } of itemsToCreate) {
-      if (!productId) continue;
-
-      if (shouldAddStock) {
-        await prisma.product.update({
-          where: { id: productId },
-          data: {
-            stock: { increment: item.quantity },
-            priceChangedAt: new Date(),
+        // Determinar categoria sugerida para itens de uso/comodato/ativo
+        let suggestedCatId: string | undefined = undefined;
+        const lowerName = (item.productName || "").toLowerCase();
+        if (isComodato || isAtivo) {
+          suggestedCatId = equipCat?.id;
+        } else if (isConsumo) {
+          if (
+            lowerName.includes("limp") || lowerName.includes("sanit") || lowerName.includes("sabao") ||
+            lowerName.includes("deterg") || lowerName.includes("desinf") || lowerName.includes("luva") ||
+            lowerName.includes("saco")
+          ) {
+            suggestedCatId = limpezCat?.id;
+          } else {
+            suggestedCatId = escritCat?.id;
           }
-        });
+        }
 
-        // Create product batch if has expiration
-        if (item.expirationDate) {
-          await prisma.productBatch.create({
+        // Create new product if not found
+        if (!productId) {
+          const saleUnit = item.unit || "UN";
+          const newProd = await tx.product.create({
             data: {
-              productId,
-              batchNumber: item.batchNumber || `NF-${data.invoiceNum}`,
-              expirationDate: new Date(item.expirationDate),
-              initialStock: item.quantity,
-              currentStock: item.quantity,
+              companyId: session.companyId as string,
+              name: item.productName,
+              barcode: item.barcode,
+              // Itens de comodato, uso/consumo e imobilizado não ganham markup de venda de balcão
+              price: isInternalOrAsset ? 0 : Number((item.unitCost * 1.3).toFixed(2)),
+              cost: item.unitCost,
+              unit: saleUnit,
+              unitSale: saleUnit,
+              unitPurchase: item.unitPurchase || saleUnit,
+              unitConvFactor: Number(item.unitConvFactor || 1),
+              ncm: item.ncm,
+              categoryId: suggestedCatId,
+            }
+          });
+          productId = newProd.id;
+        } else {
+          // Update cost and unit conversion settings of existing product
+          await tx.product.updateMany({
+            where: { id: productId, companyId: session.companyId as string },
+            data: {
+              cost: item.unitCost,
+              barcode: item.barcode || undefined,
+              unit: item.unit || undefined,
+              unitSale: item.unit || undefined,
+              ...(item.unitPurchase ? { unitPurchase: item.unitPurchase } : {}),
+              ...(item.unitConvFactor && Number(item.unitConvFactor) > 1
+                ? { unitConvFactor: Number(item.unitConvFactor) }
+                : {}),
+              ...(suggestedCatId ? { categoryId: suggestedCatId } : {})
             }
           });
         }
-      }
-    }
 
-    // 5. If linked to PO, update received quantities and mark as RECEIVED
-    if (data.purchaseOrderId) {
+        return { productId, item };
+      }));
+
+      // 4. Create stock entry
+      const createdEntry = await tx.stockEntry.create({
+        data: {
+          companyId,
+          userId,
+          supplierId: supplier?.id || null,
+          purchaseOrderId: data.purchaseOrderId || null,
+          invoiceNum: data.invoiceNum,
+          totalAmount: data.totalAmount,
+          entryDate: new Date(data.issueDate),
+          items: {
+            create: itemsToCreate.map(({ productId, item }) => ({
+              productId: productId!,
+              quantity: item.quantity,
+              unitCost: item.unitCost,
+              expirationDate: item.expirationDate ? new Date(item.expirationDate) : null,
+              batchNumber: item.batchNumber || null,
+            }))
+          }
+        }
+      });
+
+      // 5. Update stock quantities (apenas para produtos de revenda ou quando o COI dita acréscimo comercial)
+      const shouldAddStock = coi?.stockMovement === "ADD" && !isComodato && !isAtivo;
+
       for (const { productId, item } of itemsToCreate) {
         if (!productId) continue;
-        const poItem = await prisma.purchaseOrderItem.findFirst({
-          where: { purchaseOrderId: data.purchaseOrderId, productId }
+
+        if (shouldAddStock) {
+          await tx.product.update({
+            where: { id: productId },
+            data: {
+              stock: { increment: item.quantity },
+              priceChangedAt: new Date(),
+            }
+          });
+
+          // Create product batch if has expiration
+          if (item.expirationDate) {
+            await tx.productBatch.create({
+              data: {
+                productId,
+                batchNumber: item.batchNumber || `NF-${data.invoiceNum}`,
+                expirationDate: new Date(item.expirationDate),
+                initialStock: item.quantity,
+                currentStock: item.quantity,
+              }
+            });
+          }
+        }
+      }
+
+      // 5b. If linked to PO, update received quantities and mark as RECEIVED
+      if (data.purchaseOrderId) {
+        for (const { productId, item } of itemsToCreate) {
+          if (!productId) continue;
+          const poItem = await tx.purchaseOrderItem.findFirst({
+            where: { purchaseOrderId: data.purchaseOrderId, productId }
+          });
+          if (poItem) {
+            await tx.purchaseOrderItem.update({
+              where: { id: poItem.id },
+              data: { receivedQty: { increment: item.quantity } }
+            });
+          }
+        }
+
+        const po = await tx.purchaseOrder.findUnique({
+          where: { id: data.purchaseOrderId },
+          include: { items: true }
         });
-        if (poItem) {
-          await prisma.purchaseOrderItem.update({
-            where: { id: poItem.id },
-            data: { receivedQty: { increment: item.quantity } }
+        if (po) {
+          const allReceived = po.items.every(i => (i.receivedQty || 0) >= i.quantity);
+          const anyReceived = po.items.some(i => (i.receivedQty || 0) > 0);
+          await tx.purchaseOrder.update({
+            where: { id: data.purchaseOrderId },
+            data: { status: allReceived ? "RECEIVED" : anyReceived ? "PARTIAL" : po.status }
           });
         }
       }
 
-      // Check if all items fully received
-      const po = await prisma.purchaseOrder.findUnique({
-        where: { id: data.purchaseOrderId },
-        include: { items: true }
-      });
-      if (po) {
-        const allReceived = po.items.every(i => (i.receivedQty || 0) >= i.quantity);
-        const anyReceived = po.items.some(i => (i.receivedQty || 0) > 0);
-        await prisma.purchaseOrder.update({
-          where: { id: data.purchaseOrderId },
-          data: { status: allReceived ? "RECEIVED" : anyReceived ? "PARTIAL" : po.status }
-        });
-      }
-    }
-
-    // 6. Registrar Movimentação no COI (Código de Operação Interna)
-    try {
+      // 6. Registrar Movimentação no COI (Código de Operação Interna)
       if (!coi) {
-        coi = await prisma.coi.findFirst({
+        coi = await tx.coi.findFirst({
           where: { companyId: session.companyId, code: "001" },
         });
       }
 
       if (coi) {
-        for (const { productId, item } of itemsToCreate) {
-          if (!productId) continue;
-          await prisma.coiMovement.create({
-            data: {
-              coiId: coi.id,
-              productId,
-              productName: item.productName,
-              quantity: item.quantity,
-              unitCost: item.unitCost,
-              totalCost: Number(item.quantity) * Number(item.unitCost),
-              operatorName: session.name || "Entrada NF-e",
-              companyId: session.companyId as string,
-              notes: `Entrada NF-e ${data.invoiceNum} - Fornecedor: ${data.supplierName || supplier?.name || "Fornecedor"}`,
-            },
-          });
+        const coiPayloads = itemsToCreate
+          .filter(({ productId }) => Boolean(productId))
+          .map(({ productId, item }) => ({
+            coiId: coi!.id,
+            productId: productId!,
+            productName: item.productName,
+            quantity: item.quantity,
+            unitCost: item.unitCost,
+            totalCost: Number(item.quantity) * Number(item.unitCost),
+            operatorName: session.name || "Entrada NF-e",
+            companyId: session.companyId as string,
+            notes: `Entrada NF-e ${data.invoiceNum} - Fornecedor: ${data.supplierName || supplier?.name || "Fornecedor"}`,
+          }));
+        if (coiPayloads.length > 0) {
+          await tx.coiMovement.createMany({ data: coiPayloads });
         }
       }
-    } catch (coiErr) {
-      console.error("Erro ao registrar CoiMovement na entrada de nota:", coiErr);
-    }
+
+      return createdEntry;
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/invoices");
     revalidatePath("/stock");
@@ -461,55 +461,57 @@ export async function revertStockEntry(invoiceNum: string) {
       return { error: "Lançamento de entrada não encontrado para esta NF." };
     }
 
-    // 1. Subtrai do estoque apenas o que entrou por esta nota (sem deixar negativo)
-    for (const item of entry.items) {
-      const prod = await prisma.product.findUnique({ where: { id: item.productId } });
-      if (!prod) continue;
-      const newStock = Math.max(0, Number((Number(prod.stock || 0) - Number(item.quantity || 0)).toFixed(3)));
-      await prisma.product.update({
-        where: { id: prod.id },
-        data: { stock: newStock },
-      });
-    }
-
-    // 2. Remove lotes e movimentos COI gerados por esta nota
-    const productIds = entry.items.map((i) => i.productId);
-    await prisma.productBatch.deleteMany({
-      where: {
-        productId: { in: productIds },
-        batchNumber: `NF-${invoiceNum}`,
-      },
-    });
-
-    await prisma.coiMovement.deleteMany({
-      where: {
-        companyId,
-        notes: { contains: `Entrada NF-e ${invoiceNum} ` },
-      },
-    });
-
-    // 3. Se estava vinculada a um Pedido de Compra, reverte quantidade recebida
-    if (entry.purchaseOrderId) {
+    await prisma.$transaction(async (tx) => {
+      // 1. Subtrai do estoque apenas o que entrou por esta nota (sem deixar negativo)
       for (const item of entry.items) {
-        const poItem = await prisma.purchaseOrderItem.findFirst({
-          where: { purchaseOrderId: entry.purchaseOrderId, productId: item.productId },
+        const prod = await tx.product.findUnique({ where: { id: item.productId } });
+        if (!prod) continue;
+        const newStock = Math.max(0, Number((Number(prod.stock || 0) - Number(item.quantity || 0)).toFixed(3)));
+        await tx.product.update({
+          where: { id: prod.id },
+          data: { stock: newStock },
         });
-        if (poItem) {
-          const nextRec = Math.max(0, Number(poItem.receivedQty || 0) - Number(item.quantity || 0));
-          await prisma.purchaseOrderItem.update({
-            where: { id: poItem.id },
-            data: { receivedQty: nextRec },
-          });
-        }
       }
-      await prisma.purchaseOrder.update({
-        where: { id: entry.purchaseOrderId },
-        data: { status: "APPROVED" },
-      });
-    }
 
-    // 4. Exclui o registro de entrada para a nota voltar como pendente no Radar
-    await prisma.stockEntry.delete({ where: { id: entry.id } });
+      // 2. Remove lotes e movimentos COI gerados por esta nota
+      const productIds = entry.items.map((i) => i.productId);
+      await tx.productBatch.deleteMany({
+        where: {
+          productId: { in: productIds },
+          batchNumber: `NF-${invoiceNum}`,
+        },
+      });
+
+      await tx.coiMovement.deleteMany({
+        where: {
+          companyId,
+          notes: { contains: `Entrada NF-e ${invoiceNum} ` },
+        },
+      });
+
+      // 3. Se estava vinculada a um Pedido de Compra, reverte quantidade recebida
+      if (entry.purchaseOrderId) {
+        for (const item of entry.items) {
+          const poItem = await tx.purchaseOrderItem.findFirst({
+            where: { purchaseOrderId: entry.purchaseOrderId, productId: item.productId },
+          });
+          if (poItem) {
+            const nextRec = Math.max(0, Number(poItem.receivedQty || 0) - Number(item.quantity || 0));
+            await tx.purchaseOrderItem.update({
+              where: { id: poItem.id },
+              data: { receivedQty: nextRec },
+            });
+          }
+        }
+        await tx.purchaseOrder.update({
+          where: { id: entry.purchaseOrderId },
+          data: { status: "APPROVED" },
+        });
+      }
+
+      // 4. Exclui o registro de entrada para a nota voltar como pendente no Radar
+      await tx.stockEntry.delete({ where: { id: entry.id } });
+    }, { maxWait: 20000, timeout: 60000 });
 
     revalidatePath("/invoices");
     revalidatePath("/stock");

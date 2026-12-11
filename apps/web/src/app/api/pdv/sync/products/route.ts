@@ -14,15 +14,18 @@ export async function POST(req: Request) {
       where: { id: terminalId },
     });
 
-    if (!terminal || (token && terminal.token && terminal.token !== token)) {
+    if (!terminal || (terminal.token && terminal.token !== token)) {
       return NextResponse.json({ error: "Terminal inválido ou não autorizado" }, { status: 401 });
     }
 
     const companyId = terminal.companyId;
+    if (!companyId) {
+      return NextResponse.json({ error: "Terminal não vinculado a uma empresa" }, { status: 400 });
+    }
 
     // Busca os produtos da empresa vinculada
     const products = await prisma.product.findMany({
-      where: companyId ? { companyId } : undefined,
+      where: { companyId },
       select: {
         id: true,
         name: true,

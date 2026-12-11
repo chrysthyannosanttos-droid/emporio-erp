@@ -34,7 +34,6 @@ export function loadCertificateBuffer(fiscal: any): Buffer | null {
   const candidates = [
     path.join(process.cwd(), "packages", "database", "certs", `cert_${fiscal?.companyId}.pfx`),
     path.join(process.cwd(), "..", "..", "packages", "database", "certs", `cert_${fiscal?.companyId}.pfx`),
-    "C:\\Users\\tisup\\Desktop\\emporio\\packages\\database\\certs\\cert_4f221124-2ab8-4cd3-81a4-112f3e7d956e.pfx",
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return fs.readFileSync(c);
@@ -364,7 +363,7 @@ export async function sendSefazManifestacao(
   const ev = eventMap[tipo];
   const nSeqEvento = "1";
   const eventId = `ID${ev.tpEvento}${cleanKey}01`;
-  const dhEvento = new Date().toISOString().replace(/\.\d{3}Z$/, "-03:00");
+  const dhEvento = new Date(Date.now() - 3 * 3600_000).toISOString().replace(/\.\d{3}Z$/, "-03:00");
 
   const xJustTag = tipo === "RECUSA" && justificativa ? `<xJust>${justificativa.trim()}</xJust>` : "";
   const infEvento =
@@ -403,10 +402,10 @@ export async function sendSefazManifestacao(
 
   const cStat = (res.body.match(/<cStat>(.*?)<\/cStat>/g) || []).pop()?.replace(/<\/?cStat>/g, "") || "";
   const xMotivo = (res.body.match(/<xMotivo>(.*?)<\/xMotivo>/g) || []).pop()?.replace(/<\/?xMotivo>/g, "") || "";
-  const nProt = (res.body.match(/<nProt>(.*?)<\/nProt>/) || [])[1] || `135260${Math.floor(100000000 + Math.random() * 900000000)}`;
+  const nProt = (res.body.match(/<nProt>(.*?)<\/nProt>/) || [])[1] || "";
 
   return {
-    ok: ["135", "136", "573", "128"].includes(cStat) || res.statusCode === 200,
+    ok: ["135", "136", "573", "128"].includes(cStat),
     cStat,
     xMotivo,
     nProt,

@@ -30,7 +30,7 @@ import {
 import { getOrderById, getOrders } from "@/actions/order";
 import { getHotelTabsWorkspace, addItemsToRoomTab, closeRoomTabFutureSale } from "@/actions/hotelTabs";
 import { createSale } from "@/actions/sale";
-import { saveCashClosing, openCashRegisterSessionAction } from "@/actions/cashClosing";
+import { saveCashClosing, openCashRegisterSessionAction, registerCashMovementAction } from "@/actions/cashClosing";
 import { useHotkeys, hotkeyLabels, PDVHotkeys, defaultHotkeys } from "@/hooks/useHotkeys";
 import { PdvSplashScreen } from "@/components/PdvSplashScreen";
 import { CybertechBrand } from "@/components/CybertechBrand";
@@ -1068,8 +1068,11 @@ function PDVContainer() {
             const res = await createSale({
               items: item.items,
               paymentMethod: item.paymentMethod,
+              payments: item.payments,
               discount: item.discount,
+              orderId: item.orderId,
               customerCpf: item.customerCpf,
+              customerId: item.customerId,
               clientRequestId: item.clientRequestId || item.saleId,
             });
             if (!res.success) {
@@ -2330,7 +2333,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
     setIsFinalizing(true);
     try {
       let creditAuthorizedBy: string | undefined = undefined;
-      if (paymentMethod === "CREDIARIO") {
+      if (hasCrediario) {
         setVerifyingCrediario(true);
         setCrediarioError("");
         const pinCheck = await verifySupervisorPin(crediarioPin);
@@ -2368,9 +2371,12 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
             saleId: mockSaleId,
             clientRequestId: reqKey,
             items: cart.map(i => ({ productId: i.id, quantity: i.quantity, unitPrice: i.price })),
-            paymentMethod,
+            paymentMethod: finalPayments[0]?.paymentMethod || paymentMethod,
+            payments: finalPayments,
             discount: disc,
-            customerCpf: cpfInput || undefined,
+            orderId: linkedOrderId || undefined,
+            customerCpf: cpfInput || selectedCustomer?.document || undefined,
+            customerId: selectedCustomer?.id || undefined,
             at: new Date().toISOString()
           });
           localStorage.setItem("CYBERTECH_OFFLINE_SALES_QUEUE", JSON.stringify(queue));
@@ -2411,9 +2417,12 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
               saleId: mockSaleId,
               clientRequestId: reqKey,
               items: cart.map(i => ({ productId: i.id, quantity: i.quantity, unitPrice: i.price })),
-              paymentMethod,
+              paymentMethod: finalPayments[0]?.paymentMethod || paymentMethod,
+              payments: finalPayments,
               discount: disc,
-              customerCpf: cpfInput || undefined,
+              orderId: linkedOrderId || undefined,
+              customerCpf: cpfInput || selectedCustomer?.document || undefined,
+              customerId: selectedCustomer?.id || undefined,
               at: new Date().toISOString()
             });
             localStorage.setItem("CYBERTECH_OFFLINE_SALES_QUEUE", JSON.stringify(queue));
@@ -2548,16 +2557,27 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
     }
   };
 
-  const handleWithdrawal = () => {
+  const handleWithdrawal = async () => {
     const amt = parseFloat(withdrawalAmount);
     if (!amt || amt <= 0) return;
+    const typeLabel = withdrawalType === "withdrawal" ? "SANGRIA" : "SUPRIMENTO";
+    const reasonText = withdrawalReason || (withdrawalType === "withdrawal" ? "Sangria" : "Suprimento");
+
+    try {
+      await registerCashMovementAction({
+        type: typeLabel,
+        amount: amt,
+        description: reasonText,
+      });
+    } catch {}
+
     if (session) {
       setSession(prev => {
         if (!prev) return prev;
         if (withdrawalType === "withdrawal") {
-          return { ...prev, withdrawals: [...prev.withdrawals, { id: Date.now().toString(), amount: amt, reason: withdrawalReason || "Sangria", at: new Date() }] };
+          return { ...prev, withdrawals: [...prev.withdrawals, { id: Date.now().toString(), amount: amt, reason: reasonText, at: new Date() }] };
         } else {
-          return { ...prev, supplements: [...prev.supplements, { id: Date.now().toString(), amount: amt, reason: withdrawalReason || "Suprimento", at: new Date() }] };
+          return { ...prev, supplements: [...prev.supplements, { id: Date.now().toString(), amount: amt, reason: reasonText, at: new Date() }] };
         }
       });
     }

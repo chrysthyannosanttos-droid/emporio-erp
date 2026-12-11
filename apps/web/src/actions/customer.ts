@@ -176,8 +176,10 @@ export async function updateCustomerType(
   customerType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO"
 ) {
   try {
-    await prisma.customer.update({
-      where: { id: customerId },
+    const companyId = await resolveCompanyId();
+    if (!companyId) return { error: "Não autorizado" };
+    await prisma.customer.updateMany({
+      where: { id: customerId, companyId },
       data: { taxRegime: customerType },
     });
     revalidatePath("/customers");
@@ -191,9 +193,11 @@ export async function updateCustomerType(
 
 export async function updateCustomerCreditLimit(customerId: string, creditLimit: number) {
   try {
+    const companyId = await resolveCompanyId();
+    if (!companyId) return { error: "Não autorizado" };
     const cleanLimit = Number.isFinite(creditLimit) && creditLimit >= 0 ? creditLimit : 0;
-    await prisma.customer.update({
-      where: { id: customerId },
+    await prisma.customer.updateMany({
+      where: { id: customerId, companyId },
       data: { creditLimit: cleanLimit },
     });
     revalidatePath("/customers");
