@@ -150,10 +150,71 @@ export function InventoryClient({ initialStats, initialProducts }: Props) {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quantityInputRef = useRef<HTMLInputElement>(null);
+  const draftHydratedRef = useRef(false);
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string | null>(null);
+  const [restoredDraftNotice, setRestoredDraftNotice] = useState<string | null>(null);
+
+  const getDraftKey = () =>
+    typeof window !== "undefined"
+      ? `CYBERTECH_INVENTORY_DRAFT_${window.location.host}`
+      : "CYBERTECH_INVENTORY_DRAFT";
 
   useEffect(() => {
     setScannerSupported(typeof window !== "undefined" && "BarcodeDetector" in window);
+    try {
+      const raw = localStorage.getItem(getDraftKey());
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.batchItems) && parsed.batchItems.length > 0) {
+          setBatchItems(parsed.batchItems);
+          if (typeof parsed.reason === "string" && parsed.reason.trim()) {
+            setReason(parsed.reason);
+          }
+          if (typeof parsed.inactivateUncounted === "boolean") {
+            setInactivateUncounted(parsed.inactivateUncounted);
+          }
+          const savedLabel = parsed.savedAt
+            ? new Date(parsed.savedAt).toLocaleString("pt-BR", {
+                day: "2-digit",
+                month: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "agora";
+          setLastAutoSavedAt(savedLabel);
+          setRestoredDraftNotice(
+            `Rascunho recuperado automaticamente (${parsed.batchItems.length} ${parsed.batchItems.length === 1 ? "item" : "itens"} de ${savedLabel}).`
+          );
+        }
+      }
+    } catch { }
+    draftHydratedRef.current = true;
   }, []);
+
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    try {
+      const key = getDraftKey();
+      if (batchItems.length === 0) {
+        localStorage.removeItem(key);
+        setLastAutoSavedAt(null);
+        return;
+      }
+      const now = new Date();
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          batchItems,
+          reason,
+          inactivateUncounted,
+          savedAt: now.toISOString(),
+        })
+      );
+      setLastAutoSavedAt(
+        now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+      );
+    } catch { }
+  }, [batchItems, reason, inactivateUncounted]);
 
   // Debounced search
   useEffect(() => {
@@ -519,7 +580,25 @@ export function InventoryClient({ initialStats, initialProducts }: Props) {
             <span className="inline-flex md:hidden items-center gap-1 text-[10px] font-bold text-blue-300 bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/20">
               <Smartphone size={10} /> Mobile Ready
             </span>
+            {lastAutoSavedAt && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/20">
+                <CheckCircle2 size={11} /> Auto-save ativo ({lastAutoSavedAt})
+              </span>
+            )}
           </div>
+          {restoredDraftNotice && (
+            <div className="mt-2 flex items-center justify-between gap-2 bg-amber-500/15 border border-amber-400/30 text-amber-200 px-3 py-1.5 rounded-xl text-xs font-medium">
+              <span>{restoredDraftNotice}</span>
+              <button
+                type="button"
+                onClick={() => setRestoredDraftNotice(null)}
+                className="text-amber-300 hover:text-white"
+                title="Fechar aviso"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2">
             Lançamento de Balanço de Estoque
           </h1>
