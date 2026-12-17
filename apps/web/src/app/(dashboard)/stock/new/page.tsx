@@ -161,6 +161,8 @@ export default function NewProductPage() {
   const [unitConvFactor, setUnitConvFactor] = useState("1");
   const [packagingType, setPackagingType] = useState("UNIT");
   const [unitsPerPack, setUnitsPerPack] = useState("1");
+  const [boxPrice, setBoxPrice] = useState("");
+  const [boxBarcode, setBoxBarcode] = useState("");
   const [minOrderQty, setMinOrderQty] = useState("1");
   const [grossWeight, setGrossWeight] = useState("");
   const [netWeight, setNetWeight] = useState("");
@@ -353,6 +355,8 @@ export default function NewProductPage() {
         setUnitConvFactor(p.unitConvFactor != null ? String(p.unitConvFactor) : "1");
         setPackagingType(p.packagingType || "UNIT");
         setUnitsPerPack(p.unitsPerPack != null ? String(p.unitsPerPack) : "1");
+        setBoxPrice(p.boxPrice != null ? String(p.boxPrice) : "");
+        setBoxBarcode(p.boxBarcode || "");
         setMinOrderQty(p.minOrderQty != null ? String(p.minOrderQty) : "1");
         setGrossWeight(p.grossWeight != null ? String(p.grossWeight) : "");
         setNetWeight(p.netWeight != null ? String(p.netWeight) : "");
@@ -673,6 +677,8 @@ export default function NewProductPage() {
     formData.append("unitConvFactor", unitConvFactor);
     formData.append("packagingType", packagingType);
     formData.append("unitsPerPack", unitsPerPack);
+    formData.append("boxPrice", boxPrice);
+    formData.append("boxBarcode", boxBarcode);
     formData.append("minOrderQty", minOrderQty);
     formData.append("grossWeight", grossWeight);
     formData.append("netWeight", netWeight);
@@ -1149,6 +1155,59 @@ export default function NewProductPage() {
                     <label className={labelClass}>Estoque Inicial</label>
                     <input type="number" value={stock} onChange={(e) => setStock(e.target.value)} className={inputMonoClass} placeholder="0" />
                   </div>
+                </div>
+
+                {/* Bloco simples de Preço de Caixa / Atacado automático */}
+                <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-blue-950 uppercase tracking-wide">
+                      📦 Preço de Caixa / Atacado Automático (opcional)
+                    </span>
+                    {Number(unitsPerPack) > 1 && Number(boxPrice) > 0 && (
+                      <span className="text-[11px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
+                        A partir de {unitsPerPack} un → R$ {(Number(boxPrice) / Number(unitsPerPack)).toFixed(2).replace(".", ",")} / un
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className={labelClass}>Qtd. na Caixa (ex: 12)</label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="1"
+                        value={unitsPerPack}
+                        onChange={(e) => setUnitsPerPack(e.target.value)}
+                        className={inputMonoClass}
+                        placeholder="12"
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Preço Fechado da Caixa (R$)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={boxPrice}
+                        onChange={(e) => setBoxPrice(e.target.value)}
+                        className={inputMonoClass}
+                        placeholder="Ex: 66.00"
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Cód. Barras da Caixa (opcional)</label>
+                      <input
+                        type="text"
+                        value={boxBarcode}
+                        onChange={(e) => setBoxBarcode(e.target.value)}
+                        className={inputMonoClass}
+                        placeholder="EAN da caixa fechada"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-blue-800/80">
+                    Quando o cliente levar a quantidade da caixa (ou mais) no PDV, o sistema assume automaticamente o preço da caixa e baixa tudo do mesmo estoque.
+                  </p>
                 </div>
 
                 {isSelfProduced && (

@@ -69,9 +69,24 @@ interface CartItem {
   id: string;
   name: string;
   price: number;
+  basePrice?: number;
+  unitsPerPack?: number;
+  boxPrice?: number | null;
+  isBoxPrice?: boolean;
   quantity: number;
   barcode: string;
   unit?: string;
+}
+
+function applyBoxPricing(item: CartItem, nextQty: number): CartItem {
+  const basePrice = item.basePrice ?? item.price;
+  const packQty = Number(item.unitsPerPack || 1);
+  const boxTotal = Number(item.boxPrice || 0);
+  if (packQty > 1 && boxTotal > 0 && nextQty >= packQty) {
+    const unitFromBox = Number((boxTotal / packQty).toFixed(4));
+    return { ...item, basePrice, quantity: nextQty, price: unitFromBox, isBoxPrice: true };
+  }
+  return { ...item, basePrice, quantity: nextQty, price: basePrice, isBoxPrice: false };
 }
 
 interface CashierSession {
@@ -2004,6 +2019,14 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       let finalQty = inlineQty || multiplier;
       if (isScaleBarcode && Number(product.price) > 0) {
         finalQty = scaleValue / Number(product.price);
+      } else {
+        const isBoxScan = Boolean(
+          product.matchedBoxBarcode ||
+          (product.boxBarcode && product.boxBarcode === lookupCode && product.barcode !== lookupCode)
+        );
+        if (isBoxScan && Number(product.unitsPerPack || 1) > 1) {
+          finalQty = finalQty * Number(product.unitsPerPack);
+        }
       }
       addToCart(product, finalQty);
       setBarcodeInput("");
@@ -2091,20 +2114,40 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       delete copy[id];
       return copy;
     });
-    setCart(prev => prev.map(i => (i.id === id ? { ...i, quantity: nextQty } : i)));
+    setCart(prev => prev.map(i => (i.id === id ? applyBoxPricing(i, nextQty) : i)));
   };
 
   const addToCart = (product: any, qty?: number) => {
     playScannerBeep();
     const quantityToAdd = roundPdvQty(qty || multiplier);
     const prodUnit = product.unit || "UN";
+    const basePrice = Number(product.price);
+    const unitsPerPack = Number(product.unitsPerPack || 1);
+    const boxPrice = product.boxPrice != null ? Number(product.boxPrice) : null;
     setCart(prev => {
       const existing = prev.find(i => i.id === product.id);
       if (existing) {
         const nextQty = roundPdvQty(existing.quantity + quantityToAdd);
-        return prev.map(i => i.id === product.id ? { ...i, quantity: nextQty, unit: i.unit || prodUnit } : i);
+        const merged: CartItem = {
+          ...existing,
+          unit: existing.unit || prodUnit,
+          basePrice: existing.basePrice ?? basePrice,
+          unitsPerPack: existing.unitsPerPack ?? unitsPerPack,
+          boxPrice: existing.boxPrice ?? boxPrice,
+        };
+        return prev.map(i => i.id === product.id ? applyBoxPricing(merged, nextQty) : i);
       }
-      return [...prev, { id: product.id, name: product.name, price: Number(product.price), quantity: quantityToAdd, barcode: product.barcode || "", unit: prodUnit }];
+      return [...prev, applyBoxPricing({
+        id: product.id,
+        name: product.name,
+        price: basePrice,
+        basePrice,
+        unitsPerPack,
+        boxPrice,
+        quantity: quantityToAdd,
+        barcode: product.barcode || "",
+        unit: prodUnit,
+      }, quantityToAdd)];
     });
     setMultiplier(1);
     setBarcodeInput("");
@@ -2122,7 +2165,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       delete copy[id];
       return copy;
     });
-    setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: roundPdvQty(Math.max(0, i.quantity + delta)) } : i).filter(i => i.quantity > 0));
+    setCart(prev => prev.map(i => i.id === id ? applyBoxPricing(i, roundPdvQty(Math.max(0, i.quantity + delta))) : i).filter(i => i.quantity > 0));
   };
 
   const setExactCartQty = (id: string, rawText: string, commit = false) => {
@@ -2131,7 +2174,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
       setCartQtyDraft(prev => ({ ...prev, [id]: sanitized }));
       const parsed = parseFloat(sanitized.replace(",", "."));
       if (Number.isFinite(parsed) && parsed > 0) {
-        setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: roundPdvQty(parsed) } : i));
+        setCart(prev => prev.map(i => i.id === id ? applyBoxPricing(i, roundPdvQty(parsed)) : i));
       }
       return;
     }
@@ -2144,7 +2187,7 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
     if (!Number.isFinite(parsed) || parsed <= 0) {
       setCart(prev => prev.filter(i => i.id !== id));
     } else {
-      setCart(prev => prev.map(i => i.id === id ? { ...i, quantity: roundPdvQty(parsed) } : i));
+      setCart(prev => prev.map(i => i.id === id ? applyBoxPricing(i, roundPdvQty(parsed)) : i));
     }
   };
 
@@ -3155,7 +3198,14 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                             <tr key={item.id} className="border-b border-gray-100 hover:bg-blue-50/40 transition-colors group">
                               <td className="px-4 py-3 text-gray-400 font-medium text-xs text-center">{String(i + 1).padStart(3, "0")}</td>
                               <td className="px-4 py-3">
-                                <div className="text-gray-800 font-semibold text-sm leading-tight">{item.name}</div>
+                                <div className="text-gray-800 font-semibold text-sm leading-tight flex flex-wrap items-center gap-1.5">
+                                  <span>{item.name}</span>
+                                  {item.isBoxPrice && (
+                                    <span className="text-[10px] font-bold bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-md">
+                                      📦 Caixa ({item.unitsPerPack}+)
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="flex flex-wrap items-center gap-1 mt-1">
                                   {(frac
                                     ? [

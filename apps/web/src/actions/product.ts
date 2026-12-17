@@ -378,6 +378,8 @@ export async function createProduct(
     const unitConvFactor = r.num("unitConvFactor", 1);
     const packagingType = r.optStr("packagingType");
     const unitsPerPack = r.num("unitsPerPack", 1);
+    const boxPrice = r.optNum("boxPrice");
+    const boxBarcode = r.optStr("boxBarcode");
     const minOrderQty = r.num("minOrderQty", 1);
     const grossWeight = r.optNum("grossWeight");
     const netWeight = r.optNum("netWeight");
@@ -472,6 +474,8 @@ export async function createProduct(
       unitConvFactor,
       packagingType,
       unitsPerPack,
+      boxPrice,
+      boxBarcode,
       minOrderQty,
       grossWeight,
       netWeight,
@@ -671,6 +675,8 @@ export async function updateProduct(
     if (r.has("unitConvFactor")) updateData.unitConvFactor = r.num("unitConvFactor", 1);
     if (r.has("packagingType")) updateData.packagingType = r.optStr("packagingType");
     if (r.has("unitsPerPack")) updateData.unitsPerPack = r.num("unitsPerPack", 1);
+    if (r.has("boxPrice")) updateData.boxPrice = r.optNum("boxPrice");
+    if (r.has("boxBarcode")) updateData.boxBarcode = r.optStr("boxBarcode");
     if (r.has("minOrderQty")) updateData.minOrderQty = r.num("minOrderQty", 1);
     if (r.has("grossWeight")) updateData.grossWeight = r.optNum("grossWeight");
     if (r.has("netWeight")) updateData.netWeight = r.optNum("netWeight");
@@ -1612,6 +1618,9 @@ function serializeProduct(p: any): any {
       p.parentProductId && factor > 0 ? Math.round((1 / factor) * 100) / 100 : null,
     price: Number(p.price),
     cost: p.cost !== null && p.cost !== undefined ? Number(p.cost) : null,
+    boxPrice: p.boxPrice !== null && p.boxPrice !== undefined ? Number(p.boxPrice) : null,
+    boxBarcode: p.boxBarcode ?? null,
+    unitsPerPack: p.unitsPerPack !== null && p.unitsPerPack !== undefined ? Number(p.unitsPerPack) : 1,
     // Flags & Balança
     showInDigitalMenu: p.showInDigitalMenu ?? false,
     sendToScale: p.sendToScale ?? false,
@@ -1841,6 +1850,7 @@ export async function searchProducts(query: string, companyIdParam?: string) {
             OR: [
               { name: { contains: query, mode: "insensitive" } },
               { barcode: { contains: query } },
+              { boxBarcode: { contains: query } },
               { internalCode: { contains: query } },
               { sku: { contains: query, mode: "insensitive" } },
             ]
@@ -1871,6 +1881,7 @@ export async function getProductByBarcode(barcode: string, companyIdParam?: stri
       where: {
         OR: [
           { barcode },
+          { boxBarcode: barcode },
           { internalCode: barcode },
         ],
         ...(companyId ? { companyId } : {})
@@ -1882,9 +1893,10 @@ export async function getProductByBarcode(barcode: string, companyIdParam?: stri
       },
     });
     if (!product) return { product: null };
+    const matchedBoxBarcode = Boolean(product.boxBarcode && product.boxBarcode === barcode && product.barcode !== barcode);
     const serialized = serializeProduct(product);
     const [withPromo] = await applyPromoPrices([serialized]);
-    return { product: withPromo };
+    return { product: { ...withPromo, matchedBoxBarcode } };
   } catch (err: any) {
     return { error: err.message || "Erro ao buscar produto" };
   }

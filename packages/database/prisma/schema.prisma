@@ -276,6 +276,8 @@ model Product {
   // Embalagem comercial
   packagingType   String?  // UNIT | BOX | PALLET | BAG | BUNDLE | BARRA | BOBINA | CHAPA
   unitsPerPack    Float?   @default(1)   // Ex: 1 caixa = 12 unidades
+  boxPrice        Decimal? // Preço fechado da caixa (ex: R$ 66,00 para 12 un)
+  boxBarcode      String?  // Código de barras da caixa fechada (opcional)
   minOrderQty     Float?   @default(1)   // Quantidade mínima de pedido (MOQ)
 
   // Dimensões e peso (logística / frete)
