@@ -7,7 +7,8 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "turbo run build",
+    "build": "npx prisma generate --schema=packages/database/prisma/schema.prisma && turbo run build",
+    "start": "npm run start --workspace=web -- -H 0.0.0.0",
     "dev": "turbo run dev",
     "lint": "turbo run lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""
