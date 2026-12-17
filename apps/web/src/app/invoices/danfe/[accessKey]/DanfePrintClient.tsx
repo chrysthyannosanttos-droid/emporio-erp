@@ -34,8 +34,8 @@ function BarcodeSvg({ value }: { value: string }) {
 
 export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice }) {
   // Formata chave em blocos de 4
-  const formattedKey = invoice.accessKey.replace(/(\d{4})/g, "$1 ").trim();
-  const fmt = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const formattedKey = (invoice.accessKey || "").replace(/(\d{4})/g, "$1 ").trim();
+  const fmt = (v: number | null | undefined) => Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
     <div>
@@ -301,7 +301,7 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/30 font-mono">
-                {invoice.itemsPreview.map((item, idx) => (
+                {(invoice.itemsPreview || []).map((item, idx) => (
                   <tr key={idx}>
                     <td className="p-1 border-r border-black/40">{item.barcode ? item.barcode.slice(-7) : `P00${idx + 1}`}</td>
                     <td className="p-1 border-r border-black/40 font-sans font-bold">{item.name}</td>
