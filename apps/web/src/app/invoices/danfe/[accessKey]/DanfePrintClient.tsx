@@ -98,6 +98,16 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
 
       {/* Folha DANFE Oficial A4 */}
       <div className="danfe-sheet bg-white mx-auto my-4 text-black text-[9px] leading-tight select-text" style={{ width: "200mm", minHeight: "287mm", padding: "4mm", boxSizing: "border-box" }}>
+        {invoice.invoiceStatus === "REJECTED" && (
+          <div className="border-2 border-red-700 bg-red-50 text-red-900 p-2 mb-2 text-center font-black text-xs uppercase">
+            SEM VALOR FISCAL — NOTA RECUSADA NA SEFAZ ({invoice.manifestJustificativa || "REJEITADA"})
+          </div>
+        )}
+        {invoice.invoiceStatus === "CANCELED" && (
+          <div className="border-2 border-red-700 bg-red-50 text-red-900 p-2 mb-2 text-center font-black text-xs uppercase">
+            SEM VALOR FISCAL — NOTA CANCELADA NA SEFAZ
+          </div>
+        )}
         
         {/* ── CANHOTO SUPERIOR DESTACÁVEL ── */}
         <div className="border border-black mb-1 p-1">
@@ -174,7 +184,11 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
                 </p>
                 <div className="border border-black mt-1 p-0.5 text-[7px] font-mono text-center">
                   <strong>PROTOCOLO DE AUTORIZAÇÃO DE USO:</strong><br />
-                  {invoice.manifestProtocolo || "135260098412345"} - {new Date(invoice.issueDate).toLocaleDateString("pt-BR")}
+                  {invoice.invoiceStatus === "REJECTED" || invoice.invoiceStatus === "CANCELED"
+                    ? "SEM VALOR FISCAL — NÃO AUTORIZADA"
+                    : invoice.manifestProtocolo
+                    ? `${invoice.manifestProtocolo} - ${new Date(invoice.issueDate).toLocaleDateString("pt-BR")}`
+                    : `AUTORIZADA - ${new Date(invoice.issueDate).toLocaleDateString("pt-BR")}`}
                 </div>
               </div>
             </div>
@@ -206,11 +220,11 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
             <div className="flex border-b border-black text-[8px]">
               <div className="flex-1 p-1 border-r border-black">
                 <span className="block text-[7px] text-gray-600">NOME / RAZÃO SOCIAL</span>
-                <strong>CYBERTECH DESENVOLVIMENTO DE SISTEMAS LTDA</strong>
+                <strong>{invoice.recipientName || "CONSUMIDOR NÃO IDENTIFICADO"}</strong>
               </div>
               <div className="w-48 p-1 border-r border-black">
                 <span className="block text-[7px] text-gray-600">CNPJ / CPF</span>
-                <strong className="font-mono">45.892.104/0001-92</strong>
+                <strong className="font-mono">{invoice.recipientDocument || "—"}</strong>
               </div>
               <div className="w-32 p-1">
                 <span className="block text-[7px] text-gray-600">DATA DA EMISSÃO</span>
@@ -221,11 +235,11 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
             <div className="flex text-[8px]">
               <div className="flex-1 p-1 border-r border-black">
                 <span className="block text-[7px] text-gray-600">ENDEREÇO</span>
-                <span>Av. Central de Tecnologia, 1000 - Centro</span>
+                <span>{invoice.recipientAddress || "—"}</span>
               </div>
               <div className="w-48 p-1 border-r border-black">
                 <span className="block text-[7px] text-gray-600">MUNICÍPIO / UF</span>
-                <span>São Paulo - SP</span>
+                <span>{invoice.recipientCityUf || "—"}</span>
               </div>
               <div className="w-32 p-1">
                 <span className="block text-[7px] text-gray-600">DATA SAÍDA/ENTRADA</span>
@@ -243,11 +257,11 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
           <div className="border border-black grid grid-cols-6 text-[8px] font-mono">
             <div className="p-1 border-r border-black">
               <span className="block text-[6.5px] text-gray-600 font-sans">BASE DE CÁLCULO ICMS</span>
-              <strong>{fmt(invoice.totalAmount * 0.8)}</strong>
+              <strong>{invoice.taxRegime === "SN" || invoice.taxRegime === "MEI" ? "0,00" : fmt(invoice.totalIcms ? invoice.totalAmount : 0)}</strong>
             </div>
             <div className="p-1 border-r border-black">
               <span className="block text-[6.5px] text-gray-600 font-sans">VALOR DO ICMS</span>
-              <strong>{fmt(invoice.totalIcms || invoice.totalAmount * 0.18)}</strong>
+              <strong>{fmt(invoice.totalIcms || 0)}</strong>
             </div>
             <div className="p-1 border-r border-black">
               <span className="block text-[6.5px] text-gray-600 font-sans">BASE CÁLC. ICMS S.T.</span>
@@ -285,7 +299,7 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
               </div>
               <div className="w-32 p-1 border-r border-black">
                 <span className="block text-[6.5px] text-gray-600">PLACA VEÍCULO</span>
-                <span>BRA2E19</span>
+                <span>—</span>
               </div>
               <div className="w-32 p-1">
                 <span className="block text-[6.5px] text-gray-600">CNPJ / CPF</span>
@@ -322,15 +336,15 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
                   <tr key={idx}>
                     <td className="p-1 border-r border-black/40">{item.barcode ? item.barcode.slice(-7) : `P00${idx + 1}`}</td>
                     <td className="p-1 border-r border-black/40 font-sans font-bold">{item.name}</td>
-                    <td className="p-1 border-r border-black/40">{item.ncm || "22030000"}</td>
-                    <td className="p-1 border-r border-black/40">000</td>
-                    <td className="p-1 border-r border-black/40">{item.cfop || "5102"}</td>
+                    <td className="p-1 border-r border-black/40">{item.ncm || "—"}</td>
+                    <td className="p-1 border-r border-black/40">{invoice.taxRegime === "SN" || invoice.taxRegime === "MEI" ? "102" : "00"}</td>
+                    <td className="p-1 border-r border-black/40">{item.cfop || (invoice.tpNF === "0" ? "1202" : "5102")}</td>
                     <td className="p-1 border-r border-black/40 text-center font-sans">{item.unit}</td>
                     <td className="p-1 border-r border-black/40 text-right font-black">{item.quantity}</td>
                     <td className="p-1 border-r border-black/40 text-right">{fmt(item.unitCost)}</td>
                     <td className="p-1 border-r border-black/40 text-right font-black">{fmt(item.totalCost)}</td>
-                    <td className="p-1 border-r border-black/40 text-right">{fmt(item.totalCost * 0.8)}</td>
-                    <td className="p-1 text-right">{fmt(item.totalCost * 0.18)}</td>
+                    <td className="p-1 border-r border-black/40 text-right">{invoice.taxRegime === "SN" || invoice.taxRegime === "MEI" ? "0,00" : fmt(item.totalCost)}</td>
+                    <td className="p-1 text-right">0,00</td>
                   </tr>
                 ))}
               </tbody>

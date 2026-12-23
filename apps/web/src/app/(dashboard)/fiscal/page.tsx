@@ -45,6 +45,7 @@ import {
   cleanupDuplicateInvoicesAction,
   cancelZeroValueInvoicesAction,
   autoFixPendingInvoicesNcmAction,
+  emitReturnInvoiceAction,
 } from "@/actions/invoice";
 import { generateSpedAndXmlData, sendAccountingPackageEmailAction } from "@/actions/accounting";
 
@@ -73,11 +74,11 @@ interface AccountingSendLog {
 }
 
 const DEFAULT_SCHEDULE: AccountingScheduleConfig = {
-  enabled: true,
+  enabled: false,
   dayOfMonth: "05",
   timeOfDay: "08:00",
-  accountantEmail: "fiscal@escritoriocontabil.com.br",
-  ccEmail: "financeiro@conveniencia.com.br",
+  accountantEmail: "",
+  ccEmail: "",
   notifyOnSend: true,
   includeSped: true,
   includeXmlBatch: true,
@@ -119,25 +120,14 @@ export default function FiscalPage() {
   const [sefazActionModal, setSefazActionModal] = useState<{ inv: any; mode: "CANCEL" | "INUTILIZAR" } | null>(null);
   const [cupomModalInv, setCupomModalInv] = useState<any | null>(null);
   const [danfeGuideOpen, setDanfeGuideOpen] = useState(false);
+  const [returningInvoiceId, setReturningInvoiceId] = useState<string | null>(null);
   const [sefazJust, setSefazJust] = useState("");
   const [sefazActionLoading, setSefazActionLoading] = useState(false);
 
   // Contabilidade: SPED & XML + Agendamento de E-mail
   const [competencia, setCompetencia] = useState("2026-10");
   const [schedule, setSchedule] = useState<AccountingScheduleConfig>(DEFAULT_SCHEDULE);
-  const [sendLogs, setSendLogs] = useState<AccountingSendLog[]>([
-    {
-      id: "log-1",
-      sentAt: "05/10/2026 às 08:00",
-      competencia: "2026-09",
-      toEmail: "fiscal@escritoriocontabil.com.br",
-      ccEmail: "financeiro@conveniencia.com.br",
-      files: ["SPED_EFD_202609.txt", "LOTE_XML_NFE_NFCE_202609.xml"],
-      protocol: "CONT-202609-88412",
-      triggerType: "AUTOMÁTICO AGENDADO",
-      status: "ENVIADO E CONFIRMADO",
-    },
-  ]);
+  const [sendLogs, setSendLogs] = useState<AccountingSendLog[]>([]);
   const [generating, setGenerating] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [lastDispatchAlert, setLastDispatchAlert] = useState<AccountingSendLog | null>(null);
@@ -1433,6 +1423,43 @@ export default function FiscalPage() {
                                 >
                                   <FileText size={14} />
                                 </a>
+
+                                {invoice.effectiveStatus === "AUTHORIZED" && invoice.type !== "NFe-DEV" && (
+                                  <button
+                                    type="button"
+                                    disabled={returningInvoiceId === invoice.id}
+                                    onClick={async () => {
+                                      if (
+                                        !window.confirm(
+                                          `Emitir NF-e de Devolução (finNFe=4 / Entrada) referenciando a nota #${invoice.number}?`
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      setReturningInvoiceId(invoice.id);
+                                      setError("");
+                                      setSuccess("");
+                                      const res = await emitReturnInvoiceAction(invoice.id);
+                                      setReturningInvoiceId(null);
+                                      if (res.ok) {
+                                        setSuccess(res.message || "NF-e de devolução emitida!");
+                                        await loadInvoices(true);
+                                      } else {
+                                        setError(res.error || "Erro ao emitir NF-e de devolução.");
+                                        await loadInvoices(true);
+                                      }
+                                    }}
+                                    className="text-amber-700 hover:text-white hover:bg-amber-600 px-2 py-1.5 rounded-lg text-xs border border-amber-200 bg-amber-50 transition-all font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    title="Emitir NF-e de Devolução de Nota Própria (finNFe=4) na SEFAZ"
+                                  >
+                                    {returningInvoiceId === invoice.id ? (
+                                      <Loader2 size={12} className="animate-spin" />
+                                    ) : (
+                                      <RotateCcw size={12} />
+                                    )}
+                                    <span>Devolver</span>
+                                  </button>
+                                )}
 
                                 {invoice.effectiveStatus === "AUTHORIZED" && (
                                   <button

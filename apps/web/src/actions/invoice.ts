@@ -1494,3 +1494,150 @@ export async function sendDanfeEmailAction(params: {
     return { success: false, error: err?.message || "Erro ao enviar DANFE por e-mail." };
   }
 }
+
+/**
+ * Emite NF-e de Devolução de Nota Própria (finNFe=4, tpNF=0, <NFref><refNFe>)
+ * referenciando uma NF-e ou NFC-e própria autorizada.
+ */
+export async function emitReturnInvoiceAction(originalInvoiceId: string): Promise<{
+  ok: boolean;
+  invoice?: any;
+  message?: string;
+  error?: string;
+}> {
+  try {
+    const session = await getSession();
+    if (!session?.companyId) {
+      return { ok: false, error: "Sessão inválida ou não autorizada." };
+    }
+    const companyId = session.companyId;
+
+    const orig = await prisma.invoice.findFirst({
+      where: { id: originalInvoiceId, companyId },
+      include: {
+        company: true,
+        order: { include: { customer: true, items: { include: { product: true } } } },
+      },
+    });
+    if (!orig) return { ok: false, error: "Nota fiscal original não encontrada." };
+    if (orig.status !== "AUTHORIZED") {
+      return { ok: false, error: "Apenas notas autorizadas na SEFAZ podem gerar NF-e de devolução." };
+    }
+    if (!orig.accessKey || orig.accessKey.replace(/\D/g, "").length !== 44) {
+      return { ok: false, error: "Chave de acesso original inválida para devolução referenciada." };
+    }
+
+    const sale = await prisma.sale.findFirst({
+      where: { invoiceId: orig.id, companyId },
+      include: {
+        customer: true,
+        payments: true,
+        items: { include: { product: true } },
+      },
+    });
+
+    const itemsSource = sale?.items || orig.order?.items || [];
+    if (itemsSource.length === 0) {
+      return { ok: false, error: "Não há itens vinculados a esta nota para emitir a devolução." };
+    }
+
+    const reserved = await prisma.$transaction(async (tx) => {
+      const cfg = await tx.fiscalConfig.findUnique({ where: { companyId } });
+      if (!cfg) throw new Error("Configuração fiscal não encontrada.");
+      const updatedCfg = await tx.fiscalConfig.update({
+        where: { id: cfg.id },
+        data: { nextNfeNumber: { increment: 1 } },
+      });
+      return { fiscalConfig: updatedCfg, reservedNumber: updatedCfg.nextNfeNumber - 1 };
+    });
+
+    const fiscalConfig = reserved.fiscalConfig;
+    const invoiceNumber = reserved.reservedNumber;
+    const series = fiscalConfig.nfeSeries || "1";
+    const key = buildSefazAccessKey({
+      state: fiscalConfig.state,
+      cnpj: fiscalConfig.cnpj,
+      model: "55",
+      series,
+      invoiceNumber,
+    });
+
+    const customer = sale?.customer || orig.order?.customer || null;
+    const totalAmount = sale
+      ? Number(sale.total)
+      : orig.order
+      ? Number(orig.order.total)
+      : itemsSource.reduce((acc: number, it: any) => acc + Number(it.quantity) * Number(it.unitPrice), 0);
+
+    let sefazErrorMsg: string | null = null;
+    try {
+      const sefazRes = await transmitSefazNfe4({
+        companyId,
+        key,
+        model: "55",
+        series,
+        number: invoiceNumber,
+        total: totalAmount,
+        discount: sale ? Number(sale.discount || 0) : 0,
+        paymentMethod: sale?.payments?.[0]?.paymentMethod || "MONEY",
+        customerCpf: customer?.document || fiscalConfig.cnpj,
+        customerName: customer?.name || fiscalConfig.companyName,
+        customerIe: customer?.ie || fiscalConfig.ie || null,
+        customerAddress: customer?.address || fiscalConfig.street || null,
+        finNFe: 4,
+        tpNF: "0",
+        natOp: "DEVOLUCAO DE MERCADORIA",
+        refNFe: orig.accessKey,
+        items: itemsSource.map((it: any) => ({
+          name: it.product?.name || "PRODUTO",
+          barcode: it.product?.barcode,
+          ncm: it.product?.ncm,
+          cfop: it.product?.cfop,
+          csosn: it.product?.csosn,
+          unit: it.product?.unit,
+          quantity: Number(it.quantity),
+          unitPrice: Number(it.unitPrice),
+        })),
+      });
+      if (!sefazRes.authorized) {
+        sefazErrorMsg = sefazRes.cStat
+          ? `SEFAZ (${sefazRes.cStat}): ${sefazRes.xMotivo}`
+          : "SEFAZ não autorizou a NF-e de devolução.";
+      }
+    } catch (sefazErr: any) {
+      sefazErrorMsg = sefazErr?.message || "Falha de comunicação com a SEFAZ";
+    }
+
+    const devInvoice = await prisma.invoice.create({
+      data: {
+        type: "NFe-DEV",
+        number: String(invoiceNumber),
+        series,
+        accessKey: key,
+        status: sefazErrorMsg ? "REJECTED" : "AUTHORIZED",
+        environment: fiscalConfig.environment,
+        xmlUrl: `/api/fiscal/xml/${key}`,
+        pdfUrl: `/api/fiscal/pdf/${key}`,
+        errorMsg: sefazErrorMsg,
+        companyId,
+      },
+    });
+
+    revalidatePath("/fiscal");
+    if (sefazErrorMsg) {
+      return {
+        ok: false,
+        invoice: devInvoice,
+        error: `NF-e de Devolução #${invoiceNumber} gerada, mas recusada pela SEFAZ: ${sefazErrorMsg}`,
+      };
+    }
+
+    return {
+      ok: true,
+      invoice: devInvoice,
+      message: `NF-e de Devolução #${invoiceNumber} autorizada na SEFAZ referenciando a nota #${orig.number}!`,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Erro ao emitir NF-e de devolução." };
+  }
+}

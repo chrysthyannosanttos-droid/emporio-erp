@@ -46,18 +46,31 @@ export default async function DanfePage({
         ? Number(dbInv.order.total)
         : 0;
 
+      const customer = sale?.customer || dbInv.order?.customer || null;
+      const isDevolucao = dbInv.type === "NFe-DEV";
       const mapped: RadarInvoice = {
         accessKey: dbInv.accessKey || accessKey,
         invoiceNum: dbInv.number || "0",
         series: dbInv.series || "1",
-        naturezaOp: "VENDA DE MERCADORIA",
+        naturezaOp: isDevolucao ? "DEVOLUCAO DE MERCADORIA" : "VENDA DE MERCADORIA",
         issueDate: dbInv.createdAt.toISOString(),
-        supplierName: fiscal?.companyName || dbInv.company?.name || "EMPORIO AGROBELEM LTDA",
+        supplierName: fiscal?.companyName || dbInv.company?.name || "",
         supplierCnpj: fiscal?.cnpj || dbInv.company?.document || "",
         supplierIe: fiscal?.ie || undefined,
         supplierAddress: [fiscal?.street, fiscal?.number, fiscal?.district, fiscal?.city, fiscal?.state]
           .filter(Boolean)
           .join(", "),
+        recipientName: customer?.name || "CONSUMIDOR NÃO IDENTIFICADO",
+        recipientDocument: customer?.document || null,
+        recipientAddress: customer?.address || null,
+        recipientCityUf:
+          fiscal?.city && fiscal?.state
+            ? `${fiscal.city} - ${fiscal.state}`
+            : null,
+        recipientIe: customer?.ie || null,
+        taxRegime: fiscal?.taxRegime || "SN",
+        invoiceStatus: dbInv.status,
+        tpNF: isDevolucao ? "0" : "1",
         totalAmount,
         statusManifest:
           dbInv.status === "AUTHORIZED" && !dbInv.errorMsg

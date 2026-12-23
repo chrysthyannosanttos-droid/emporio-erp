@@ -835,6 +835,9 @@ export async function transmitSefazNfe4(params: {
   customerIe?: string | null;
   customerAddress?: string | null;
   finNFe?: number;
+  tpNF?: "0" | "1";
+  natOp?: string;
+  refNFe?: string | null;
   items: Array<{
     name: string;
     barcode?: string | null;
@@ -991,6 +994,17 @@ export async function transmitSefazNfe4(params: {
         totalIs += rtc.vIS;
       }
 
+      const rawCfop = String(it.cfop || "5102").replace(/\D/g, "") || "5102";
+      const itemCfop =
+        finNFe === 4
+          ? rawCfop === "5405" || rawCfop === "5403" || rawCfop === "5401"
+            ? "1411"
+            : rawCfop === "6404" || rawCfop === "6403"
+            ? "2411"
+            : rawCfop.startsWith("6")
+            ? "2202"
+            : "1202"
+          : it.cfop;
       return (
         `<det nItem="${it.nItem}">` +
         `<prod>` +
@@ -998,7 +1012,7 @@ export async function transmitSefazNfe4(params: {
         `<cEAN>${it.cEAN}</cEAN>` +
         `<xProd>${it.xProd}</xProd>` +
         `<NCM>${it.ncm}</NCM>` +
-        `<CFOP>${it.cfop}</CFOP>` +
+        `<CFOP>${itemCfop}</CFOP>` +
         `<uCom>${it.uCom}</uCom>` +
         `<qCom>${it.qCom}</qCom>` +
         `<vUnCom>${it.vUnCom}</vUnCom>` +
@@ -1092,17 +1106,27 @@ export async function transmitSefazNfe4(params: {
     vNF: Number(vNF),
   });
 
+  const cleanRefNFe = (params.refNFe || "").replace(/\D/g, "");
+  const nfRefTag =
+    cleanRefNFe.length === 44 ? `<NFref><refNFe>${cleanRefNFe}</refNFe></NFref>` : "";
+  const natOpXml = sanitizeSefazText(
+    params.natOp || (finNFe === 4 ? "DEVOLUCAO DE MERCADORIA" : "VENDA DE MERCADORIA"),
+    60,
+    "VENDA DE MERCADORIA"
+  );
+  const tpNfXml = params.tpNF === "0" ? "0" : "1";
+
   const infNFeId = `NFe${key}`;
   const infNFeInner =
     `<ide>` +
     `<cUF>${cUF}</cUF>` +
     `<cNF>${cNF}</cNF>` +
-    `<natOp>VENDA DE MERCADORIA</natOp>` +
+    `<natOp>${natOpXml}</natOp>` +
     `<mod>${params.model}</mod>` +
     `<serie>${Number(params.series)}</serie>` +
     `<nNF>${params.number}</nNF>` +
     `<dhEmi>${dhEmi}</dhEmi>` +
-    `<tpNF>1</tpNF>` +
+    `<tpNF>${tpNfXml}</tpNF>` +
     `<idDest>1</idDest>` +
     `<cMunFG>${cMunFG}</cMunFG>` +
     `<tpImp>${params.model === "65" ? "4" : "1"}</tpImp>` +
@@ -1114,19 +1138,20 @@ export async function transmitSefazNfe4(params: {
     `<indPres>1</indPres>` +
     `<procEmi>0</procEmi>` +
     `<verProc>CybertechRP-2.0</verProc>` +
+    nfRefTag +
     `</ide>` +
     `<emit>` +
     `<CNPJ>${cnpj}</CNPJ>` +
-    `<xNome>${sanitizeSefazText(fiscal.companyName || "EMPORIO AGROBELEM LTDA", 60, "EMPORIO AGROBELEM LTDA")}</xNome>` +
-    `<xFant>${sanitizeSefazText(fiscal.tradeName || "EMPORIO AGROBELEM", 60, "EMPORIO AGROBELEM")}</xFant>` +
+    `<xNome>${sanitizeSefazText(fiscal.companyName || "EMPRESA EMITENTE", 60, "EMPRESA EMITENTE")}</xNome>` +
+    `<xFant>${sanitizeSefazText(fiscal.tradeName || fiscal.companyName || "EMPRESA EMITENTE", 60, "EMPRESA EMITENTE")}</xFant>` +
     `<enderEmit>` +
-    `<xLgr>${sanitizeSefazText(fiscal.street || "Fazenda Boa Vista", 60, "Fazenda Boa Vista")}</xLgr>` +
+    `<xLgr>${sanitizeSefazText(fiscal.street || "Não informado", 60, "Não informado")}</xLgr>` +
     `<nro>${sanitizeSefazText(fiscal.number || "SN", 60, "SN")}</nro>` +
-    `<xBairro>${sanitizeSefazText(fiscal.district || "Zona Rural", 60, "Zona Rural")}</xBairro>` +
+    `<xBairro>${sanitizeSefazText(fiscal.district || "Centro", 60, "Centro")}</xBairro>` +
     `<cMun>${cMunFG}</cMun>` +
-    `<xMun>${sanitizeSefazText(fiscal.city || "Belem", 60, "Belem")}</xMun>` +
+    `<xMun>${sanitizeSefazText(fiscal.city || "Não informado", 60, "Não informado")}</xMun>` +
     `<UF>${fiscal.state || "AL"}</UF>` +
-    `<CEP>${(fiscal.zipCode || "57630000").replace(/\D/g, "")}</CEP>` +
+    `<CEP>${(fiscal.zipCode || "00000000").replace(/\D/g, "")}</CEP>` +
     `<cPais>1058</cPais>` +
     `<xPais>BRASIL</xPais>` +
     `</enderEmit>` +

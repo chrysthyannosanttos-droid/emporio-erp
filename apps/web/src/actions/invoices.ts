@@ -596,6 +596,14 @@ export type RadarInvoice = {
   supplierCnpj: string;
   supplierIe?: string;
   supplierAddress?: string;
+  recipientName?: string | null;
+  recipientDocument?: string | null;
+  recipientAddress?: string | null;
+  recipientCityUf?: string | null;
+  recipientIe?: string | null;
+  taxRegime?: string | null;
+  invoiceStatus?: string | null;
+  tpNF?: "0" | "1";
   totalAmount: number;
   totalIcms?: number;
   totalIbs?: number;
