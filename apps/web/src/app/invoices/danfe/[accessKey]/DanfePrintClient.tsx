@@ -37,6 +37,16 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
   const formattedKey = (invoice.accessKey || "").replace(/(\d{4})/g, "$1 ").trim();
   const fmt = (v: number | null | undefined) => Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("autoprint") === "1") {
+        const t = setTimeout(() => window.print(), 350);
+        return () => clearTimeout(t);
+      }
+    }
+  }, []);
+
   return (
     <div>
       {/* Barra de Ações Superior (Visível apenas na tela, oculta na impressão/PDF) */}
@@ -67,11 +77,18 @@ export default function DanfePrintClient({ invoice }: { invoice: RadarInvoice })
         </div>
 
         <div className="flex items-center gap-2">
+          <a
+            href={`/api/fiscal/pdf/${invoice.accessKey}`}
+            download={`DANFE-NFe-${String(invoice.invoiceNum || "0").padStart(6, "0")}.pdf`}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-4 py-2.5 rounded-xl transition-all shadow-lg shadow-emerald-500/30 flex items-center gap-2"
+          >
+            <Download size={16} /> Baixar PDF
+          </a>
           <button
             onClick={() => window.print()}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-black text-xs px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-blue-500/30 flex items-center gap-2"
+            className="bg-blue-600 hover:bg-blue-700 text-white font-black text-xs px-5 py-2.5 rounded-xl transition-all shadow-lg shadow-blue-500/30 flex items-center gap-2 cursor-pointer"
           >
-            <Printer size={16} /> Salvar como PDF / Imprimir
+            <Printer size={16} /> Imprimir
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@
 import { prisma } from "@emporio/database";
 import { revalidatePath } from "next/cache";
 import { simulateInvoiceEmission } from "./invoice";
+import { sendDanfeEmailForCompany } from "@/lib/danfeService";
 import { getSession } from "@/lib/session";
 import { adjustProductStockWithParent } from "@/lib/stockDeduction";
 
@@ -68,6 +69,7 @@ export async function createSale(data: {
   creditAuthorizedBy?: string;
   clientRequestId?: string;
   allowDuplicate?: boolean;
+  issueDanfe?: boolean;
 }) {
   try {
     const { company, user } = await resolveCompanyAndUser();
@@ -503,17 +505,23 @@ export async function createSale(data: {
 
     // 6. Simulate Fiscal Invoice Emission (apenas quando não é reenvio idempotente)
     let invoiceInfo: {
+      type?: string | null;
       number?: string | null;
       series?: string | null;
       accessKey?: string | null;
       status?: string | null;
       environment?: string | null;
       qrCodeUrl?: string | null;
+      customerEmail?: string | null;
+      danfeEmailSent?: boolean;
+      danfeEmailError?: string | null;
     } | null = null;
 
     if (!txOutcome.deduplicated) {
       try {
-        await simulateInvoiceEmission(txOutcome.sale.id);
+        await simulateInvoiceEmission(txOutcome.sale.id, {
+          forceNfe: data.issueDanfe,
+        });
       } catch (fiscErr) {
         console.error("Falha ao simular nota fiscal:", fiscErr);
       }
@@ -522,23 +530,52 @@ export async function createSale(data: {
     try {
       const latestSale = await prisma.sale.findUnique({
         where: { id: txOutcome.sale.id },
-        select: { invoiceId: true },
+        select: {
+          invoiceId: true,
+          customer: { select: { email: true } },
+        },
       });
       if (latestSale?.invoiceId) {
         const inv = await prisma.invoice.findUnique({
           where: { id: latestSale.invoiceId },
         });
         if (inv) {
-          const qrUrl = inv.accessKey
-            ? `http://nfce.sefaz.al.gov.br/QRCode/consultarNFCe.jsp?p=${inv.accessKey}|2|${inv.environment === "producao" ? "1" : "2"}|1`
-            : null;
+          const qrUrl =
+            inv.type === "NFCe" && inv.accessKey
+              ? `http://nfce.sefaz.al.gov.br/QRCode/consultarNFCe.jsp?p=${inv.accessKey}|2|${inv.environment === "producao" ? "1" : "2"}|1`
+              : null;
+
+          const customerEmail = latestSale.customer?.email || null;
+          let danfeEmailSent = false;
+          let danfeEmailError: string | null = null;
+
+          if (inv.type === "NFe" && inv.accessKey && customerEmail && !txOutcome.deduplicated) {
+            try {
+              const mailRes = await sendDanfeEmailForCompany({
+                companyId: company.id,
+                accessKey: inv.accessKey,
+                targetEmail: customerEmail,
+              });
+              danfeEmailSent = mailRes.success;
+              if (!mailRes.success) {
+                danfeEmailError = mailRes.error || "Falha ao enviar e-mail";
+              }
+            } catch (mailErr: any) {
+              danfeEmailError = mailErr?.message || "Falha ao enviar e-mail";
+            }
+          }
+
           invoiceInfo = {
+            type: inv.type,
             number: inv.number,
             series: inv.series,
             accessKey: inv.accessKey,
             status: inv.status,
             environment: inv.environment,
             qrCodeUrl: qrUrl,
+            customerEmail,
+            danfeEmailSent,
+            danfeEmailError,
           };
         }
       }

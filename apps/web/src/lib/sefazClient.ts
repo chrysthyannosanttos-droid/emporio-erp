@@ -831,6 +831,9 @@ export async function transmitSefazNfe4(params: {
   discount: number;
   paymentMethod: string;
   customerCpf?: string | null;
+  customerName?: string | null;
+  customerIe?: string | null;
+  customerAddress?: string | null;
   finNFe?: number;
   items: Array<{
     name: string;
@@ -1035,12 +1038,40 @@ export async function transmitSefazNfe4(params: {
   const tPag = tPagMap[(params.paymentMethod || "MONEY").toUpperCase()] || "01";
 
   const destClean = (params.customerCpf || "").replace(/\D/g, "");
-  const destTag =
-    destClean.length === 11
-      ? `<dest><CPF>${destClean}</CPF><indIEDest>9</indIEDest></dest>`
-      : destClean.length === 14
-      ? `<dest><CNPJ>${destClean}</CNPJ><indIEDest>9</indIEDest></dest>`
-      : "";
+  const ieClean = (params.customerIe || "").replace(/\D/g, "");
+  let destTag = "";
+  if (destClean.length === 11) {
+    destTag =
+      `<dest><CPF>${destClean}</CPF>` +
+      (params.model === "55" && params.customerName
+        ? `<xNome>${sanitizeSefazText(params.customerName, 60, "CONSUMIDOR")}</xNome>`
+        : "") +
+      `<indIEDest>9</indIEDest></dest>`;
+  } else if (destClean.length === 14) {
+    const destName = sanitizeSefazText(params.customerName || "DESTINATARIO PJ", 60, "DESTINATARIO PJ");
+    const destAddr = sanitizeSefazText(params.customerAddress || fiscal.street || "CENTRO", 60, "CENTRO");
+    const destIndIe = ieClean.length >= 4 ? "1" : "9";
+    const enderDestXml =
+      params.model === "55"
+        ? `<enderDest>` +
+          `<xLgr>${destAddr}</xLgr>` +
+          `<nro>SN</nro>` +
+          `<xBairro>${sanitizeSefazText(fiscal.district || "Centro", 60, "Centro")}</xBairro>` +
+          `<cMun>${cMunFG}</cMun>` +
+          `<xMun>${sanitizeSefazText(fiscal.city || "Belem", 60, "Belem")}</xMun>` +
+          `<UF>${fiscal.state || "AL"}</UF>` +
+          `<CEP>${(fiscal.zipCode || "57630000").replace(/\D/g, "")}</CEP>` +
+          `<cPais>1058</cPais>` +
+          `<xPais>BRASIL</xPais>` +
+          `</enderDest>`
+        : "";
+    destTag =
+      `<dest><CNPJ>${destClean}</CNPJ>` +
+      (params.model === "55" ? `<xNome>${destName}</xNome>${enderDestXml}` : "") +
+      `<indIEDest>${destIndIe}</indIEDest>` +
+      (params.model === "55" && destIndIe === "1" ? `<IE>${ieClean}</IE>` : "") +
+      `</dest>`;
+  }
 
   const crtCode =
     fiscal.taxRegime === "LP" || fiscal.taxRegime === "LR"

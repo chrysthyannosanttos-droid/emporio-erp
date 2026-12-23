@@ -10,6 +10,7 @@ import {
   sendSefazCartaCorrecao,
   inutilizarSefazNumeracao,
 } from "@/lib/sefazClient";
+import { sendDanfeEmailForCompany } from "@/lib/danfeService";
 
 function buildSefazAccessKey(params: {
   state?: string | null;
@@ -149,7 +150,7 @@ export async function getInvoices() {
 
 export async function simulateInvoiceEmission(
   saleId: string,
-  options?: { forceReissue?: boolean }
+  options?: { forceReissue?: boolean; forceNfe?: boolean }
 ) {
   try {
     const session = await getSession();
@@ -183,7 +184,16 @@ export async function simulateInvoiceEmission(
     }
 
     // Reserva atomicamente o número da nota ANTES de chamar a SEFAZ para evitar corrida entre caixas/cliques
-    const isNfce = !sale.customerId || Number(sale.total) < 500;
+    const cleanCustomerDoc = (sale.customer?.document || "").replace(/\D/g, "");
+    const isCustomerCnpj = cleanCustomerDoc.length === 14;
+    const isNfce =
+      options?.forceNfe === true
+        ? false
+        : options?.forceNfe === false
+        ? !sale.customerId || Number(sale.total) < 500
+        : isCustomerCnpj
+        ? false
+        : !sale.customerId || Number(sale.total) < 500;
     const reserved = await prisma.$transaction(async (tx) => {
       let cfg = await tx.fiscalConfig.findUnique({ where: { companyId } });
       if (!cfg) {
@@ -237,6 +247,9 @@ export async function simulateInvoiceEmission(
         discount: Number(sale.discount || 0),
         paymentMethod: sale.payments?.[0]?.paymentMethod || "MONEY",
         customerCpf: sale.customer?.document || null,
+        customerName: sale.customer?.name || null,
+        customerIe: sale.customer?.ie || null,
+        customerAddress: sale.customer?.address || null,
         items: sale.items.map((it) => ({
           name: it.product?.name || "PRODUTO",
           barcode: it.product?.barcode,
@@ -1460,5 +1473,24 @@ export async function autoFixPendingInvoicesNcmAction() {
     };
   } catch (err: any) {
     return { ok: false, error: err?.message || "Erro ao verificar e corrigir NCMs." };
+  }
+}
+
+export async function sendDanfeEmailAction(params: {
+  accessKey: string;
+  targetEmail: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const session = await getSession();
+    if (!session?.companyId) {
+      return { success: false, error: "Não autorizado." };
+    }
+    return await sendDanfeEmailForCompany({
+      companyId: session.companyId,
+      accessKey: params.accessKey,
+      targetEmail: params.targetEmail,
+    });
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao enviar DANFE por e-mail." };
   }
 }

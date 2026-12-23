@@ -29,7 +29,9 @@ import {
   RotateCcw,
   UploadCloud,
   X,
+  Sparkles,
 } from "lucide-react";
+import { DanfeCnpjGuideModal } from "@/components/DanfeCnpjGuideModal";
 import {
   getInvoices,
   cancelInvoice,
@@ -116,6 +118,7 @@ export default function FiscalPage() {
 
   const [sefazActionModal, setSefazActionModal] = useState<{ inv: any; mode: "CANCEL" | "INUTILIZAR" } | null>(null);
   const [cupomModalInv, setCupomModalInv] = useState<any | null>(null);
+  const [danfeGuideOpen, setDanfeGuideOpen] = useState(false);
   const [sefazJust, setSefazJust] = useState("");
   const [sefazActionLoading, setSefazActionLoading] = useState(false);
 
@@ -673,7 +676,14 @@ export default function FiscalPage() {
             Geração de SPED Fiscal (EFD ICMS/IPI), pacote de XMLs e envio automático programado por e-mail para o contador com cópia.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDanfeGuideOpen(true)}
+            className="px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-all cursor-pointer"
+          >
+            <Sparkles size={15} /> Novidade: DANFE CNPJ
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab("contabilidade")}
@@ -1408,12 +1418,20 @@ export default function FiscalPage() {
                                   <Receipt size={13} /> Cupom
                                 </button>
                                 <a
-                                  href={`/invoices/danfe/${invoice.accessKey}`}
+                                  href={`/invoices/danfe/${invoice.accessKey}?autoprint=1`}
                                   target="_blank"
                                   className="text-slate-600 hover:text-blue-600 p-1.5 bg-gray-50 rounded-lg border border-gray-200 transition-colors"
-                                  title="Imprimir DANFE"
+                                  title="Reimprimir DANFE"
                                 >
                                   <Printer size={14} />
+                                </a>
+                                <a
+                                  href={`/api/fiscal/pdf/${invoice.accessKey}`}
+                                  download={`DANFE-NFe-${String(invoice.number || "0").padStart(6, "0")}.pdf`}
+                                  className="text-emerald-700 hover:bg-emerald-100 p-1.5 bg-emerald-50 rounded-lg border border-emerald-200 transition-colors"
+                                  title="Baixar PDF da DANFE"
+                                >
+                                  <FileText size={14} />
                                 </a>
 
                                 {invoice.effectiveStatus === "AUTHORIZED" && (
@@ -1813,13 +1831,27 @@ export default function FiscalPage() {
               </div>
             </div>
 
-            <div className="p-4 border-t border-gray-100 bg-white flex items-center justify-end gap-2">
+            <div className="p-4 border-t border-gray-100 bg-white flex flex-wrap items-center justify-end gap-2">
+              <a
+                href={`/api/fiscal/pdf/${cupomModalInv.accessKey}`}
+                download={`DANFE-NFe-${String(cupomModalInv.number || "0").padStart(6, "0")}.pdf`}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 inline-flex items-center gap-1.5"
+              >
+                <Download size={14} /> Baixar PDF
+              </a>
+              <a
+                href={`/invoices/danfe/${cupomModalInv.accessKey}?autoprint=1`}
+                target="_blank"
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 inline-flex items-center gap-1.5"
+              >
+                <Printer size={14} /> Reimprimir DANFE
+              </a>
               <a
                 href={`/invoices/danfe/${cupomModalInv.accessKey}`}
                 target="_blank"
                 className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 inline-flex items-center gap-1.5"
               >
-                <Printer size={14} /> Abrir DANFE
+                <FileText size={14} /> Abrir DANFE
               </a>
               <button
                 type="button"
@@ -1832,6 +1864,7 @@ export default function FiscalPage() {
           </div>
         </div>
       )}
+      <DanfeCnpjGuideModal open={danfeGuideOpen} onClose={() => setDanfeGuideOpen(false)} />
     </div>
   );
 }

@@ -30,11 +30,13 @@ import {
 import { getOrderById, getOrders } from "@/actions/order";
 import { getHotelTabsWorkspace, addItemsToRoomTab, closeRoomTabFutureSale } from "@/actions/hotelTabs";
 import { createSale } from "@/actions/sale";
+import { sendDanfeEmailAction } from "@/actions/invoice";
 import { saveCashClosing, openCashRegisterSessionAction, registerCashMovementAction } from "@/actions/cashClosing";
 import { useHotkeys, hotkeyLabels, PDVHotkeys, defaultHotkeys } from "@/hooks/useHotkeys";
 import { PdvSplashScreen } from "@/components/PdvSplashScreen";
 import { CybertechBrand } from "@/components/CybertechBrand";
 import { PdvConfigModal } from "@/components/PdvConfigModal";
+import { DanfeCnpjGuideModal, useAutoDanfeCnpjGuide } from "@/components/DanfeCnpjGuideModal";
 import { PdvAdjustSaleModal } from "@/components/PdvAdjustSaleModal";
 import { ConcurrentSessionWatcher } from "@/components/ConcurrentSessionWatcher";
 import { playScannerBeep, playDuplicateWarningSound } from "@/lib/pdvHardwareConfig";
@@ -1301,6 +1303,22 @@ function PDVContainer() {
   };
   const [lastSaleId, setLastSaleId] = useState("");
   const [lastReceiptData, setLastReceiptData] = useState<ReceiptData | null>(null);
+  const [lastInvoiceInfo, setLastInvoiceInfo] = useState<{
+    type?: string | null;
+    number?: string | null;
+    series?: string | null;
+    accessKey?: string | null;
+    status?: string | null;
+    environment?: string | null;
+    qrCodeUrl?: string | null;
+    customerEmail?: string | null;
+    danfeEmailSent?: boolean;
+    danfeEmailError?: string | null;
+  } | null>(null);
+  const [issueDanfeForCnpj, setIssueDanfeForCnpj] = useState(true);
+  const [danfeSendingEmail, setDanfeSendingEmail] = useState(false);
+  const [danfeEmailFeedback, setDanfeEmailFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const { guideOpen: danfeGuideOpen, setGuideOpen: setDanfeGuideOpen } = useAutoDanfeCnpjGuide();
   const [sharePhone, setSharePhone] = useState("");
   const [shareEmail, setShareEmail] = useState("");
   const [copiedLink, setCopiedLink] = useState(false);
@@ -1425,42 +1443,10 @@ function PDVContainer() {
   }, []);
 
 
+  // Descanso de tela do PDV desativado conforme solicitado pelo cliente
   useEffect(() => {
-    let idleTimer: NodeJS.Timeout;
-    let priceCheckTimer: NodeJS.Timeout;
-
-    const resetIdleTimers = () => {
-      setIsIdle(false);
-      setPriceCheckIdle(false);
-
-      clearTimeout(idleTimer);
-      clearTimeout(priceCheckTimer);
-
-      idleTimer = setTimeout(() => {
-        if (typeof window !== "undefined" && window.innerWidth >= 1024) {
-          setIsIdle(true);
-        }
-      }, idleTimeout); // user configured idle time (somente desktop)
-
-
-      priceCheckTimer = setTimeout(() => {
-        setPriceCheckIdle(true);
-      }, 10000); // 10 seconds for Price Check modal screensaver
-    };
-
-    window.addEventListener("mousemove", resetIdleTimers);
-    window.addEventListener("keydown", resetIdleTimers);
-    window.addEventListener("click", resetIdleTimers);
-
-    resetIdleTimers();
-
-    return () => {
-      window.removeEventListener("mousemove", resetIdleTimers);
-      window.removeEventListener("keydown", resetIdleTimers);
-      window.removeEventListener("click", resetIdleTimers);
-      clearTimeout(idleTimer);
-      clearTimeout(priceCheckTimer);
-    };
+    setIsIdle(false);
+    setPriceCheckIdle(false);
   }, []);
 
   // Ads cycle timer
@@ -1526,6 +1512,7 @@ function PDVContainer() {
     cashbackEarned: number = 0,
     generatedCoupons: { campaignName: string; code: string }[] = [],
     invoiceInfo?: {
+      type?: string | null;
       number?: string | null;
       series?: string | null;
       accessKey?: string | null;
@@ -1572,13 +1559,61 @@ function PDVContainer() {
     }).join('');
 
     const hasAccessKey = Boolean(invoiceInfo?.accessKey && invoiceInfo.accessKey.length === 44);
+    const isDanfeNfe = invoiceInfo?.type === "NFe";
     const formattedKey = hasAccessKey
       ? invoiceInfo!.accessKey!.replace(/(\d{4})/g, '$1 ').trim()
       : '';
-    const qrTarget = invoiceInfo?.qrCodeUrl || (hasAccessKey ? `http://nfce.sefaz.al.gov.br/QRCode/consultarNFCe.jsp?p=${invoiceInfo!.accessKey}|2|1|1` : '');
+    const qrTarget = !isDanfeNfe
+      ? (invoiceInfo?.qrCodeUrl || (hasAccessKey ? `http://nfce.sefaz.al.gov.br/QRCode/consultarNFCe.jsp?p=${invoiceInfo!.accessKey}|2|1|1` : ''))
+      : '';
     const qrImgUrl = qrTarget ? `https://api.qrserver.com/v1/create-qr-code/?size=165x165&margin=2&data=${encodeURIComponent(qrTarget)}` : '';
 
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>DANFE NFC-e</title>
+    const destDocRaw = (selectedCustomer?.document || cpfInput || '').replace(/\D/g, '');
+    const destDocFmt = destDocRaw.length === 14
+      ? destDocRaw.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
+      : destDocRaw.length === 11
+      ? destDocRaw.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')
+      : (selectedCustomer?.document || cpfInput || 'Não informado');
+
+    const html = isDanfeNfe
+      ? `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Comprovante de Retirada DANFE</title>
+<style>
+@page{size:80mm auto;margin:0}
+*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color:#000!important}
+body{font-family:'Courier New',monospace;font-size:11px;font-weight:700;width:80mm;padding:4mm 2.5mm;color:#000!important;background:#fff!important;margin:0;line-height:1.3}
+.center{text-align:center}
+.bold{font-weight:900}
+.sep{border-top:1px dashed #000;margin:6px 0}
+.sep-solid{border-top:1px solid #000;margin:6px 0}
+.store{font-size:13px;font-weight:900;text-transform:uppercase}
+.small{font-size:9.5px;font-weight:700}
+.box{border:1px solid #000;padding:5px;margin:6px 0}
+</style>
+</head><body>
+<div class="center">
+  <div class="store">${storeTitle}</div>
+  <div class="small">CNPJ: ${cnpjFmt}</div>
+</div>
+<div class="sep-solid"></div>
+<div class="center bold" style="font-size:11.5px;">COMPROVANTE DE RETIRADA</div>
+<div class="center bold" style="font-size:10.5px;">DANFE (NF-e MODELO 55)</div>
+<div class="sep"></div>
+<div><strong>Data/Hora:</strong> ${dateStr} ${timeStr}</div>
+<div><strong>Venda:</strong> #${saleId.slice(0, 8).toUpperCase()}</div>
+<div><strong>NF-e Nº:</strong> ${String(invoiceInfo?.number || '0').padStart(6, '0')} &nbsp; <strong>Série:</strong> ${String(invoiceInfo?.series || '1').padStart(3, '0')}</div>
+<div><strong>Destinatário:</strong> ${selectedCustomer?.name || 'Cliente PJ'}</div>
+<div><strong>CNPJ/CPF:</strong> ${destDocFmt}</div>
+<div><strong>Pagamento:</strong> ${payLabels[salePay] || salePay}</div>
+<div style="font-size:13px;margin-top:3px;"><strong>TOTAL: R$ ${fmtBRL(saleTotal)}</strong></div>
+${hasAccessKey ? `<div class="box center"><div class="small bold">CHAVE DE ACESSO NF-e</div><div style="font-size:9px;word-break:break-all;margin-top:2px;">${formattedKey}</div></div>` : ''}
+<div class="sep"></div>
+<div class="center small">
+  <div><strong>NÃO É CUPOM FISCAL (NFC-e).</strong></div>
+  <div style="margin-top:3px;">A DANFE oficial em PDF foi enviada para o e-mail cadastrado ou pode ser baixada/impressa pelo caixa.</div>
+</div>
+<div style="height:6mm"></div>
+</body></html>`
+      : `<!DOCTYPE html><html><head><meta charset="utf-8"><title>DANFE NFC-e</title>
 <style>
 @page{size:80mm auto;margin:0}
 *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color:#000!important}
@@ -2437,6 +2472,9 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
             creditAuthorizedBy,
             clientRequestId: reqKey,
             allowDuplicate: allowDup,
+            issueDanfe: (cpfInput || selectedCustomer?.document || "").replace(/\D/g, "").length === 14
+              ? issueDanfeForCnpj
+              : undefined,
           });
         } catch {
           // Fallback instantâneo para contingência offline caso caia a rede na finalização
@@ -2517,11 +2555,29 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
           })),
         };
         setLastReceiptData(snapshotReceipt);
+        setLastInvoiceInfo(res.invoiceInfo || null);
         if (paymentMethod === "CREDIARIO") {
           loadPdvCustomers();
         }
-        setSharePhone("");
-        setShareEmail("");
+        setSharePhone(selectedCustomer?.phone || "");
+        setShareEmail(res.invoiceInfo?.customerEmail || selectedCustomer?.email || "");
+        if (res.invoiceInfo?.type === "NFe") {
+          if (res.invoiceInfo.danfeEmailSent) {
+            setDanfeEmailFeedback({
+              ok: true,
+              msg: `DANFE enviada automaticamente para ${res.invoiceInfo.customerEmail}`,
+            });
+          } else if (res.invoiceInfo.customerEmail && res.invoiceInfo.danfeEmailError) {
+            setDanfeEmailFeedback({
+              ok: false,
+              msg: `E-mail automático falhou: ${res.invoiceInfo.danfeEmailError}`,
+            });
+          } else {
+            setDanfeEmailFeedback(null);
+          }
+        } else {
+          setDanfeEmailFeedback(null);
+        }
         setCopiedLink(false);
 
         // No desktop imprime automaticamente; no celular prioriza envio por WhatsApp/Cupom Digital
@@ -2877,6 +2933,17 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
             >
               {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               <span className="hidden md:inline">{isFullscreen ? "Kiosk Ativo" : "Tela Cheia"}</span>
+            </button>
+
+            {/* Guia Novidade DANFE CNPJ */}
+            <button
+              type="button"
+              onClick={() => setDanfeGuideOpen(true)}
+              className="px-2.5 py-2 bg-indigo-50 hover:bg-indigo-100 rounded-xl text-indigo-700 border border-indigo-200 transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+              title="Ver Guia da Novidade: DANFE para Cliente CNPJ"
+            >
+              <FileText size={14} />
+              <span className="hidden lg:inline">Guia DANFE</span>
             </button>
 
             {/* Central de Configurações Simplificada (5 Módulos) */}
@@ -3967,6 +4034,29 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                 </div>
               )}
 
+              {(cpfInput || selectedCustomer?.document || "").replace(/\D/g, "").length === 14 && (
+                <div className="mb-3 p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-start justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                      <FileText size={14} className="text-indigo-600" />
+                      <span>Cliente CNPJ — Gerar DANFE (NF-e Modelo 55)</span>
+                    </div>
+                    <p className="text-[11px] text-indigo-700 leading-snug">
+                      Não gera cupom fiscal (NFC-e). No caixa imprime apenas o comprovante de retirada e envia a DANFE por e-mail / PDF.
+                    </p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={issueDanfeForCnpj}
+                      onChange={(e) => setIssueDanfeForCnpj(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-10 h-5.5 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:bg-indigo-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:after:translate-x-4.5" />
+                  </label>
+                </div>
+              )}
+
               <div className={`grid gap-1.5 ${selectedCustomer?.customerType === "FUNCIONARIO" ? "grid-cols-2 sm:grid-cols-6" : "grid-cols-2 sm:grid-cols-5"}`}>
                 {[
                   { key: "MONEY", label: "Dinheiro", icon: <Banknote size={18} /> },
@@ -4482,6 +4572,129 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
                 </div>
                 <div className="hidden sm:block">
                   <ChangeVisual amount={lastReceiptData.change || 0} />
+                </div>
+              </div>
+            )}
+
+            {/* ── DANFE (NF-e Modelo 55) — E-mail & Download PDF ── */}
+            {lastInvoiceInfo?.type === "NFe" && lastInvoiceInfo?.accessKey && (
+              <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-indigo-950 uppercase tracking-wider flex items-center gap-1.5">
+                    <FileText size={14} className="text-indigo-600" />
+                    <span>DANFE NF-e Nº {String(lastInvoiceInfo.number || "0").padStart(6, "0")}</span>
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                    Comprovante de Retirada
+                  </span>
+                </div>
+
+                {danfeEmailFeedback && (
+                  <div
+                    className={`text-xs font-semibold px-3 py-2 rounded-xl border ${
+                      danfeEmailFeedback.ok
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        : "bg-amber-50 border-amber-200 text-amber-800"
+                    }`}
+                  >
+                    {danfeEmailFeedback.msg}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="email"
+                    value={shareEmail}
+                    onChange={(e) => setShareEmail(e.target.value)}
+                    placeholder="E-mail do cliente para enviar DANFE em PDF"
+                    className="flex-1 bg-white border border-indigo-200 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs font-medium text-gray-800 outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={danfeSendingEmail || !shareEmail.trim()}
+                    onClick={async () => {
+                      if (!lastInvoiceInfo?.accessKey) return;
+                      setDanfeSendingEmail(true);
+                      setDanfeEmailFeedback(null);
+                      const res = await sendDanfeEmailAction({
+                        accessKey: lastInvoiceInfo.accessKey,
+                        targetEmail: shareEmail.trim(),
+                      });
+                      setDanfeSendingEmail(false);
+                      setDanfeEmailFeedback(
+                        res.success
+                          ? { ok: true, msg: `DANFE em PDF enviada para ${shareEmail.trim()}` }
+                          : { ok: false, msg: res.error || "Não foi possível enviar o e-mail." }
+                      );
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    {danfeSendingEmail ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
+                    <span>{danfeSendingEmail ? "Enviando..." : "Enviar DANFE por E-mail"}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={`/invoices/danfe/${lastInvoiceInfo.accessKey}?autoprint=1`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <Printer size={14} />
+                    <span>Reimprimir DANFE</span>
+                  </a>
+
+                  <a
+                    href={`/api/fiscal/pdf/${lastInvoiceInfo.accessKey}`}
+                    download={`DANFE-NFe-${String(lastInvoiceInfo.number || "0").padStart(6, "0")}.pdf`}
+                    className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <Download size={14} />
+                    <span>Baixar PDF</span>
+                  </a>
+
+                  <a
+                    href={`/invoices/danfe/${lastInvoiceInfo.accessKey}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2.5 px-3 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink size={14} />
+                    <span>Abrir DANFE</span>
+                  </a>
+
+                  {lastReceiptData && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printReceipt(
+                          lastReceiptData.saleId,
+                          lastReceiptData.items.map((it, idx) => ({
+                            id: String(idx),
+                            name: it.name,
+                            price: it.unitPrice,
+                            quantity: it.quantity,
+                            barcode: "",
+                            unit: it.unit,
+                          })),
+                          lastReceiptData.total,
+                          lastReceiptData.subtotal,
+                          lastReceiptData.discount,
+                          lastReceiptData.paymentMethod,
+                          lastReceiptData.amountGiven || lastReceiptData.total,
+                          lastReceiptData.change || 0,
+                          0,
+                          [],
+                          lastInvoiceInfo
+                        )
+                      }
+                      className="py-2.5 px-3 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer size={14} />
+                      <span>Reimprimir Retirada</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -5675,6 +5888,15 @@ ${generatedCoupons.length > 0 ? generatedCoupons.map(c => `
           </div>
         </ModalWrapper>
       )}
+
+      {/* ── Guia da Novidade: DANFE para Cliente CNPJ ── */}
+      <DanfeCnpjGuideModal
+        open={danfeGuideOpen}
+        onClose={() => {
+          setDanfeGuideOpen(false);
+          setTimeout(() => inputRef.current?.focus(), 50);
+        }}
+      />
 
       {/* ── Central de Configurações do PDV (5 Módulos Oficiais) ── */}
       <PdvConfigModal
