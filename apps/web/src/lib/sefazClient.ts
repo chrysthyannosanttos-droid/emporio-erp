@@ -957,6 +957,8 @@ export async function transmitSefazNfe4(params: {
   let hasAnyIbsCbs = false;
   let hasAnyIs = false;
 
+  const finNFe = [1, 2, 3, 4, 5, 6].includes(Number(params.finNFe || 1)) ? Number(params.finNFe || 1) : 1;
+
   const detTags = preparedItems
     .map((it, idx) => {
       const vProd = it.vProdItem.toFixed(2);
@@ -1072,9 +1074,9 @@ export async function transmitSefazNfe4(params: {
           `<nro>SN</nro>` +
           `<xBairro>${sanitizeSefazText(fiscal.district || "Centro", 60, "Centro")}</xBairro>` +
           `<cMun>${cMunFG}</cMun>` +
-          `<xMun>${sanitizeSefazText(fiscal.city || "Belem", 60, "Belem")}</xMun>` +
+          `<xMun>${sanitizeSefazText(fiscal.city || "Não informado", 60, "Não informado")}</xMun>` +
           `<UF>${fiscal.state || "AL"}</UF>` +
-          `<CEP>${(fiscal.zipCode || "57630000").replace(/\D/g, "")}</CEP>` +
+          `<CEP>${(fiscal.zipCode || "00000000").replace(/\D/g, "")}</CEP>` +
           `<cPais>1058</cPais>` +
           `<xPais>BRASIL</xPais>` +
           `</enderDest>`
@@ -1093,7 +1095,6 @@ export async function transmitSefazNfe4(params: {
       : fiscal.taxRegime === "MEI"
       ? "4"
       : "1";
-  const finNFe = [1, 2, 3, 4, 5, 6].includes(Number(params.finNFe || 1)) ? Number(params.finNFe || 1) : 1;
   const rtcTotalsXml = buildRtcTotalsXml({
     hasAnyIbsCbs,
     hasAnyIs,
