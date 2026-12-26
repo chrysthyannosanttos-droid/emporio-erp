@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet, Pencil, Trash2, X } from "lucide-react";
+import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet, Pencil, Trash2, X, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { getCustomers, updateCustomerType, updateCustomerCreditLimit, updateCustomer, deleteCustomer } from "@/actions/customer";
+import { lookupCnpjAction } from "@/actions/cnpjLookup";
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState<any[]>([]);
@@ -23,6 +24,7 @@ export default function CustomersPage() {
     creditLimit: string;
   } | null>(null);
   const [savingCustomer, setSavingCustomer] = useState(false);
+  const [cnpjLoading, setCnpjLoading] = useState(false);
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>([]);
   const [bulkCustomerBusy, setBulkCustomerBusy] = useState(false);
 
@@ -470,12 +472,46 @@ export default function CustomersPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-gray-600 uppercase mb-1">CPF / CNPJ</label>
-                  <input
-                    type="text"
-                    value={editingCustomer.document}
-                    onChange={(e) => setEditingCustomer({ ...editingCustomer, document: e.target.value })}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono"
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={editingCustomer.document}
+                      onChange={(e) => setEditingCustomer({ ...editingCustomer, document: e.target.value })}
+                      className="flex-1 min-w-0 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={cnpjLoading || editingCustomer.document.replace(/\D/g, "").length !== 14}
+                      onClick={async () => {
+                        setCnpjLoading(true);
+                        const res = await lookupCnpjAction(editingCustomer.document);
+                        setCnpjLoading(false);
+                        if (!res.ok || !res.data) {
+                          alert(res.error || "Não foi possível consultar o CNPJ.");
+                          return;
+                        }
+                        const d = res.data;
+                        setEditingCustomer((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                document: d.document,
+                                name: d.name || prev.name,
+                                ie: d.ie || prev.ie,
+                                phone: d.phone || prev.phone,
+                                email: d.email || prev.email,
+                                address: d.address || prev.address,
+                              }
+                            : prev
+                        );
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+                      title="Buscar CNPJ completo (Razão Social, IE, Endereço, E-mail e Telefone)"
+                    >
+                      {cnpjLoading ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
+                      <span>Buscar</span>
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block font-bold text-gray-600 uppercase mb-1">Inscrição Estadual (IE)</label>

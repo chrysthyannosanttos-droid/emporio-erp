@@ -11,6 +11,7 @@ import {
   getSuppliers, createSupplier, updateSupplier, deleteSupplier, getSupplierById,
   syncLegacySaiposSuppliers
 } from "@/actions/supplier";
+import { lookupCnpjAction } from "@/actions/cnpjLookup";
 
 const CATEGORIES = ["Todos", "Alimentos", "Bebidas", "Frios", "Limpeza", "Higiene", "Outros"];
 
@@ -109,76 +110,36 @@ export default function SuppliersPage() {
     }
   }
 
-  // Consulta CNPJ Pública via Receita WS / BrasilAPI / CNPJ.ws
+  // Consulta CNPJ unificada (CNPJ.ws + BrasilAPI) trazendo IE ativa e dados completos
   async function handleCnpjLookup() {
     const cleanCnpj = formData.document.replace(/\D/g, "");
     if (cleanCnpj.length !== 14) return alert("Digite um CNPJ válido de 14 dígitos.");
     
     setCnpjLoading(true);
     try {
-      // Tentar via BrasilAPI primeiro (retorna opção pelo Simples / MEI e dados gerais)
-      const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cleanCnpj}`);
-      if (res.ok) {
-        const data = await res.json();
-        
-        let detectedRegime = "Simples Nacional";
-        if (data.opcao_pelo_mei) detectedRegime = "MEI";
-        else if (data.opcao_pelo_simples) detectedRegime = "Simples Nacional";
-        else detectedRegime = "Lucro Presumido";
-
-        setFormData(prev => ({
-          ...prev,
-          name: data.razao_social || "",
-          tradeName: data.nome_fantasia || "",
-          taxRegime: detectedRegime,
-          stateReg: data.inscricao_estadual || prev.stateReg || "",
-          municipalReg: data.inscricao_municipal || prev.municipalReg || "",
-          isIcmsContributor: !data.opcao_pelo_mei,
-          zipCode: data.cep || "",
-          street: data.logradouro || "",
-          number: data.numero || "",
-          complement: data.complemento || "",
-          neighborhood: data.bairro || "",
-          city: data.municipio || "",
-          state: data.uf || "AL",
-          phone: data.ddd_telefone_1 ? `(${data.ddd_telefone_1.slice(0,2)}) ${data.ddd_telefone_1.slice(2)}` : "",
-          email: data.email || ""
-        }));
+      const res = await lookupCnpjAction(cleanCnpj);
+      if (!res.ok || !res.data) {
+        alert(res.error || "Fornecedor não encontrado nas bases públicas ou limite de requisições excedido. Preencha manualmente.");
         return;
       }
-      throw new Error("BrasilAPI fallback");
-    } catch (_) {
-      try {
-        const res = await fetch(`https://publica.cnpj.ws/cnpj/${cleanCnpj}`);
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        
-        const isSimples = data.simples?.optante === "Sim";
-        const isMei = data.simples?.mei === "Sim";
-        const regime = isMei ? "MEI" : isSimples ? "Simples Nacional" : "Lucro Presumido";
-        const ie = data.estabelecimento?.inscricoes_estaduais?.[0]?.inscricao_estadual || "";
-
-        setFormData(prev => ({
-          ...prev,
-          name: data.razao_social || "",
-          tradeName: data.estabelecimento?.nome_fantasia || "",
-          taxRegime: regime,
-          stateReg: ie || prev.stateReg,
-          zipCode: data.estabelecimento?.cep || "",
-          street: data.estabelecimento?.logradouro || "",
-          number: data.estabelecimento?.numero || "",
-          complement: data.estabelecimento?.complemento || "",
-          neighborhood: data.estabelecimento?.bairro || "",
-          city: data.estabelecimento?.cidade?.nome || "",
-          state: data.estabelecimento?.estado?.sigla || "AL",
-          phone: data.estabelecimento?.ddd1 && data.estabelecimento?.telefone1 
-            ? `(${data.estabelecimento.ddd1}) ${data.estabelecimento.telefone1}` 
-            : "",
-          email: data.estabelecimento?.email || ""
-        }));
-      } catch (err) {
-        alert("Fornecedor não encontrado nas bases públicas ou limite de requisições excedido. Preencha manualmente.");
-      }
+      const d = res.data;
+      setFormData(prev => ({
+        ...prev,
+        name: d.name || prev.name,
+        tradeName: d.tradeName || prev.tradeName,
+        taxRegime: d.taxRegime || prev.taxRegime,
+        stateReg: d.ie || prev.stateReg,
+        isIcmsContributor: d.isIcmsContributor,
+        zipCode: d.zipCode || prev.zipCode,
+        street: d.street || prev.street,
+        number: d.number || prev.number,
+        complement: d.complement || prev.complement,
+        neighborhood: d.district || prev.neighborhood,
+        city: d.city || prev.city,
+        state: d.state || prev.state || "AL",
+        phone: d.phone || prev.phone,
+        email: d.email || prev.email,
+      }));
     } finally {
       setCnpjLoading(false);
     }

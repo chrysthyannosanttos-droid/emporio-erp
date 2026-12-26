@@ -2,9 +2,10 @@
 
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Save, User, AlertCircle, Store, UserCheck, Briefcase } from "lucide-react";
+import { ArrowLeft, Save, User, AlertCircle, Store, UserCheck, Briefcase, Search, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { createCustomer, checkCustomerDuplicate } from "@/actions/customer";
+import { lookupCnpjAction } from "@/actions/cnpjLookup";
 
 export default function NewCustomerPage() {
   const router = useRouter();
@@ -14,6 +15,11 @@ export default function NewCustomerPage() {
   const [nameVal, setNameVal] = useState("");
   const [docVal, setDocVal] = useState("");
   const [phoneVal, setPhoneVal] = useState("");
+  const [emailVal, setEmailVal] = useState("");
+  const [ieVal, setIeVal] = useState("");
+  const [addressVal, setAddressVal] = useState("");
+  const [cnpjLoading, setCnpjLoading] = useState(false);
+  const [cnpjStatusMsg, setCnpjStatusMsg] = useState("");
   const submittingRef = useRef(false);
   const [customerType, setCustomerType] = useState<"CONSUMIDOR_FINAL" | "REVENDA" | "FUNCIONARIO">(
     "CONSUMIDOR_FINAL"
@@ -27,6 +33,39 @@ export default function NewCustomerPage() {
       phone: next?.phone ?? phoneVal,
     });
     setDupWarning(res.duplicate && res.message ? res.message : "");
+  }
+
+  async function handleCnpjLookup() {
+    setError("");
+    setCnpjStatusMsg("");
+    setCnpjLoading(true);
+    try {
+      const res = await lookupCnpjAction(docVal);
+      if (!res.ok || !res.data) {
+        setError(res.error || "Não foi possível consultar este CNPJ.");
+        return;
+      }
+      const d = res.data;
+      setDocVal(d.document);
+      if (d.name) setNameVal(d.name);
+      if (d.phone) setPhoneVal(d.phone);
+      if (d.email) setEmailVal(d.email);
+      if (d.ie) setIeVal(d.ie);
+      if (d.address) setAddressVal(d.address);
+      if (customerType === "CONSUMIDOR_FINAL") setCustomerType("REVENDA");
+      setCnpjStatusMsg(
+        [
+          d.situacaoCadastral ? `Situação: ${d.situacaoCadastral}` : null,
+          d.taxRegime ? `Regime: ${d.taxRegime}` : null,
+          d.ie ? `IE: ${d.ie}` : "IE não localizada na SEFAZ/CNPJ.ws (verifique se é Isento)",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      );
+      await verifyDuplicatePreview({ name: d.name, document: d.document, phone: d.phone });
+    } finally {
+      setCnpjLoading(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -242,15 +281,30 @@ export default function NewCustomerPage() {
                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                   Documento (CPF / CNPJ)
                 </label>
-                <input
-                  name="document"
-                  type="text"
-                  value={docVal}
-                  onChange={(e) => setDocVal(e.target.value)}
-                  onBlur={() => void verifyDuplicatePreview()}
-                  className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-mono placeholder:text-gray-400"
-                  placeholder="000.000.000-00 ou 00.000.000/0001-00"
-                />
+                <div className="flex gap-2">
+                  <input
+                    name="document"
+                    type="text"
+                    value={docVal}
+                    onChange={(e) => setDocVal(e.target.value)}
+                    onBlur={() => void verifyDuplicatePreview()}
+                    className="flex-1 bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-mono placeholder:text-gray-400"
+                    placeholder="000.000.000-00 ou 00.000.000/0001-00"
+                  />
+                  <button
+                    type="button"
+                    disabled={cnpjLoading || docVal.replace(/\D/g, "").length !== 14}
+                    onClick={() => void handleCnpjLookup()}
+                    className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                    title="Consultar CNPJ completo (Razão Social, IE, Endereço, E-mail e Telefone)"
+                  >
+                    {cnpjLoading ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
+                    <span>{cnpjLoading ? "Buscando..." : "Buscar CNPJ"}</span>
+                  </button>
+                </div>
+                {cnpjStatusMsg && (
+                  <p className="text-[11px] font-semibold text-indigo-700 mt-1.5">{cnpjStatusMsg}</p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
@@ -276,6 +330,8 @@ export default function NewCustomerPage() {
                 <input
                   name="email"
                   type="email"
+                  value={emailVal}
+                  onChange={(e) => setEmailVal(e.target.value)}
                   className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-medium placeholder:text-gray-400"
                   placeholder="cliente@email.com"
                 />
@@ -287,6 +343,8 @@ export default function NewCustomerPage() {
                 <input
                   name="ie"
                   type="text"
+                  value={ieVal}
+                  onChange={(e) => setIeVal(e.target.value)}
                   className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-mono placeholder:text-gray-400"
                   placeholder="Isento ou Nº IE"
                 />
@@ -300,6 +358,8 @@ export default function NewCustomerPage() {
               <input
                 name="address"
                 type="text"
+                value={addressVal}
+                onChange={(e) => setAddressVal(e.target.value)}
                 className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-medium placeholder:text-gray-400"
                 placeholder="Rua, Número, Bairro, Cidade - UF"
               />
