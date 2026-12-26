@@ -432,6 +432,9 @@ export async function retransmitInvoiceAction(
       discount: Number(sale.discount || 0),
       paymentMethod: sale.payments?.[0]?.paymentMethod || "MONEY",
       customerCpf: sale.customer?.document || null,
+      customerName: sale.customer?.name || null,
+      customerIe: sale.customer?.ie || null,
+      customerAddress: sale.customer?.address || null,
       items: sale.items.map((it) => ({
         name: it.product?.name || "PRODUTO",
         barcode: it.product?.barcode,
