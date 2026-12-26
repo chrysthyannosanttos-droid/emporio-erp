@@ -66,6 +66,7 @@ export async function generateDanfePdfByAccessKey(
   const series = dbInv.series || "1";
   const emitterName = fiscal?.companyName || dbInv.company?.name || "EMPORIO";
 
+  const isDevolucao = dbInv.type === "NFe-DEV";
   const buffer = buildDanfePdfBuffer({
     invoiceNumber,
     series,
@@ -73,17 +74,20 @@ export async function generateDanfePdfByAccessKey(
     issueDate: dbInv.createdAt.toISOString(),
     status: dbInv.status,
     environment: dbInv.environment,
-    naturezaOp: "VENDA DE MERCADORIA",
+    naturezaOp: isDevolucao ? "DEVOLUCAO DE MERCADORIA" : "VENDA DE MERCADORIA",
+    tpNF: isDevolucao ? "0" : "1",
     emitterName,
     emitterTradeName: fiscal?.tradeName || undefined,
     emitterCnpj: fiscal?.cnpj || dbInv.company?.document || "",
     emitterIe: fiscal?.ie || undefined,
     emitterAddress,
     emitterPhone: undefined,
-    customerName: customer?.name || "CONSUMIDOR FINAL",
+    customerName: customer?.name || "CONSUMIDOR NÃO IDENTIFICADO",
     customerDocument: customer?.document || "",
     customerIe: customer?.ie || undefined,
     customerAddress: customer?.address || undefined,
+    customerCityUf:
+      fiscal?.city && fiscal?.state ? `${fiscal.city} - ${fiscal.state}` : undefined,
     customerEmail: customer?.email || undefined,
     subtotal,
     discount,
@@ -93,7 +97,8 @@ export async function generateDanfePdfByAccessKey(
       code: it.product?.barcode || String(idx + 1).padStart(3, "0"),
       name: it.product?.name || "PRODUTO",
       ncm: it.product?.ncm || "00000000",
-      cfop: it.product?.cfop || "5102",
+      cst: it.product?.csosn || "102",
+      cfop: it.product?.cfop || (isDevolucao ? "1202" : "5102"),
       unit: it.product?.unit || "UN",
       quantity: Number(it.quantity || 0),
       unitPrice: Number(it.unitPrice || 0),
