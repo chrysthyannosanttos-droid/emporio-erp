@@ -63,10 +63,17 @@ export default async function DanfePage({
         recipientName: customer?.name || "CONSUMIDOR NÃO IDENTIFICADO",
         recipientDocument: customer?.document || null,
         recipientAddress: customer?.address || null,
-        recipientCityUf:
-          fiscal?.city && fiscal?.state
-            ? `${fiscal.city} - ${fiscal.state}`
-            : null,
+        recipientCityUf: (() => {
+          const addr = (customer?.address || "").trim();
+          if (!addr) return null;
+          const m = addr.match(/([A-Za-zÀ-ÿ\s]+?)\s*[-\/]?\s*(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\s*$/i);
+          if (m) {
+            const words = m[1].trim().split(/\s+/);
+            const city = words[words.length - 1];
+            return `${city} - ${m[2].toUpperCase()}`;
+          }
+          return null;
+        })(),
         recipientIe: customer?.ie || null,
         taxRegime: fiscal?.taxRegime || "SN",
         invoiceStatus: dbInv.status,

@@ -86,8 +86,17 @@ export async function generateDanfePdfByAccessKey(
     customerDocument: customer?.document || "",
     customerIe: customer?.ie || undefined,
     customerAddress: customer?.address || undefined,
-    customerCityUf:
-      fiscal?.city && fiscal?.state ? `${fiscal.city} - ${fiscal.state}` : undefined,
+    customerCityUf: (() => {
+      const addr = (customer?.address || "").trim();
+      if (!addr) return undefined;
+      const m = addr.match(/([A-Za-zÀ-ÿ\s]+?)\s*[-\/]?\s*(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\s*$/i);
+      if (m) {
+        const words = m[1].trim().split(/\s+/);
+        const city = words[words.length - 1];
+        return `${city} - ${m[2].toUpperCase()}`;
+      }
+      return undefined;
+    })(),
     customerEmail: customer?.email || undefined,
     subtotal,
     discount,

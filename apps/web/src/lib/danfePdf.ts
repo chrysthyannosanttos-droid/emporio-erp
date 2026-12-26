@@ -438,7 +438,7 @@ export function buildDanfePdfBuffer(data: DanfePdfData): Buffer {
   drawLine(margin, y - 15, margin + contentWidth, y - 15);
 
   drawText("CÓD", margin + 4, y - 10, 5.8, true);
-  drawText("DESCRIÇÃO DO PRODUTO / SERVIÇO", margin + 52, y - 10, 5.8, true);
+  drawText("DESCRIÇÃO DO PRODUTO / SERVIÇO", margin + 64, y - 10, 5.8, true);
   drawText("NCM/SH", margin + 260, y - 10, 5.8, true);
   drawText("CSOSN", margin + 305, y - 10, 5.8, true);
   drawText("CFOP", margin + 340, y - 10, 5.8, true);
@@ -450,8 +450,8 @@ export function buildDanfePdfBuffer(data: DanfePdfData): Buffer {
   let rowY = y - 25;
   for (let i = 0; i < maxItems; i++) {
     const it = data.items[i];
-    drawText(trunc(it.code || String(i + 1).padStart(3, "0"), 10), margin + 4, rowY, 6.4, false);
-    drawText(trunc(it.name, 42), margin + 52, rowY, 6.5, true);
+    drawText(trunc(it.code || String(i + 1).padStart(3, "0"), 14), margin + 4, rowY, 6.0, false);
+    drawText(trunc(it.name, 40), margin + 64, rowY, 6.5, true);
     drawText(trunc(it.ncm || "—", 8), margin + 260, rowY, 6.4, false);
     drawText(trunc(it.cst || "102", 4), margin + 305, rowY, 6.4, false);
     drawText(trunc(it.cfop || (data.tpNF === "0" ? "1202" : "5102"), 4), margin + 340, rowY, 6.4, false);
