@@ -11,6 +11,7 @@ import {
   inutilizarSefazNumeracao,
 } from "@/lib/sefazClient";
 import { sendDanfeEmailForCompany } from "@/lib/danfeService";
+import { lookupCnpjAction } from "./cnpjLookup";
 
 function buildSefazAccessKey(params: {
   state?: string | null;
@@ -235,6 +236,23 @@ export async function simulateInvoiceEmission(
       invoiceNumber,
     });
 
+    let resolvedCustomerIe = sale.customer?.ie || null;
+    if (!isNfce && sale.customer?.id && !resolvedCustomerIe) {
+      const cleanCustDoc = (sale.customer.document || "").replace(/\D/g, "");
+      if (cleanCustDoc.length === 14) {
+        try {
+          const cnpjRes = await lookupCnpjAction(cleanCustDoc);
+          if (cnpjRes.ok && cnpjRes.data?.ie) {
+            resolvedCustomerIe = cnpjRes.data.ie;
+            await prisma.customer.update({
+              where: { id: sale.customer.id },
+              data: { ie: resolvedCustomerIe },
+            });
+          }
+        } catch {}
+      }
+    }
+
     let sefazErrorMsg: string | null = null;
     try {
       const sefazRes = await transmitSefazNfe4({
@@ -248,7 +266,7 @@ export async function simulateInvoiceEmission(
         paymentMethod: sale.payments?.[0]?.paymentMethod || "MONEY",
         customerCpf: sale.customer?.document || null,
         customerName: sale.customer?.name || null,
-        customerIe: sale.customer?.ie || null,
+        customerIe: resolvedCustomerIe,
         customerAddress: sale.customer?.address || null,
         items: sale.items.map((it) => ({
           name: it.product?.name || "PRODUTO",
@@ -422,6 +440,23 @@ export async function retransmitInvoiceAction(
       invoiceNumber,
     });
 
+    let resolvedRetransmitIe = sale.customer?.ie || null;
+    if (!isNfce && sale.customer?.id && !resolvedRetransmitIe) {
+      const cleanCustDoc = (sale.customer.document || "").replace(/\D/g, "");
+      if (cleanCustDoc.length === 14) {
+        try {
+          const cnpjRes = await lookupCnpjAction(cleanCustDoc);
+          if (cnpjRes.ok && cnpjRes.data?.ie) {
+            resolvedRetransmitIe = cnpjRes.data.ie;
+            await prisma.customer.update({
+              where: { id: sale.customer.id },
+              data: { ie: resolvedRetransmitIe },
+            });
+          }
+        } catch {}
+      }
+    }
+
     const buildTransmitPayload = (num: number, accessKey: string) => ({
       companyId,
       key: accessKey,
@@ -433,7 +468,7 @@ export async function retransmitInvoiceAction(
       paymentMethod: sale.payments?.[0]?.paymentMethod || "MONEY",
       customerCpf: sale.customer?.document || null,
       customerName: sale.customer?.name || null,
-      customerIe: sale.customer?.ie || null,
+      customerIe: resolvedRetransmitIe,
       customerAddress: sale.customer?.address || null,
       items: sale.items.map((it) => ({
         name: it.product?.name || "PRODUTO",
