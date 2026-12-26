@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Save, User, AlertCircle, Store, UserCheck, Briefcase, Search, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { createCustomer, checkCustomerDuplicate } from "@/actions/customer";
-import { lookupCnpjAction } from "@/actions/cnpjLookup";
+import { lookupDocumentAction } from "@/actions/cnpjLookup";
 
 export default function NewCustomerPage() {
   const router = useRouter();
@@ -40,29 +40,42 @@ export default function NewCustomerPage() {
     setCnpjStatusMsg("");
     setCnpjLoading(true);
     try {
-      const res = await lookupCnpjAction(docVal);
+      const res = await lookupDocumentAction(docVal);
       if (!res.ok || !res.data) {
-        setError(res.error || "Não foi possível consultar este CNPJ.");
+        setError(res.error || "Não foi possível validar/consultar este documento.");
         return;
       }
       const d = res.data;
-      setDocVal(d.document);
+      if (d.document) setDocVal(d.document);
       if (d.name) setNameVal(d.name);
       if (d.phone) setPhoneVal(d.phone);
       if (d.email) setEmailVal(d.email);
       if (d.ie) setIeVal(d.ie);
       if (d.address) setAddressVal(d.address);
-      if (customerType === "CONSUMIDOR_FINAL") setCustomerType("REVENDA");
-      setCnpjStatusMsg(
-        [
-          d.situacaoCadastral ? `Situação: ${d.situacaoCadastral}` : null,
-          d.taxRegime ? `Regime: ${d.taxRegime}` : null,
-          d.ie ? `IE: ${d.ie}` : "IE não localizada na SEFAZ/CNPJ.ws (verifique se é Isento)",
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      );
-      await verifyDuplicatePreview({ name: d.name, document: d.document, phone: d.phone });
+
+      if (res.kind === "CPF") {
+        setCnpjStatusMsg(
+          res.foundInDb
+            ? "CPF válido · Dados carregados do cadastro existente."
+            : "CPF válido · Preencha o nome e os dados do cliente."
+        );
+      } else {
+        if (customerType === "CONSUMIDOR_FINAL") setCustomerType("REVENDA");
+        setCnpjStatusMsg(
+          [
+            d.situacaoCadastral ? `Situação: ${d.situacaoCadastral}` : null,
+            d.taxRegime ? `Regime: ${d.taxRegime}` : null,
+            d.ie ? `IE: ${d.ie}` : "IE não localizada na SEFAZ/CNPJ.ws (verifique se é Isento)",
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        );
+      }
+      await verifyDuplicatePreview({
+        name: d.name || nameVal,
+        document: d.document || docVal,
+        phone: d.phone || phoneVal,
+      });
     } finally {
       setCnpjLoading(false);
     }
@@ -293,13 +306,16 @@ export default function NewCustomerPage() {
                   />
                   <button
                     type="button"
-                    disabled={cnpjLoading || docVal.replace(/\D/g, "").length !== 14}
+                    disabled={
+                      cnpjLoading ||
+                      ![11, 14].includes(docVal.replace(/\D/g, "").length)
+                    }
                     onClick={() => void handleCnpjLookup()}
                     className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-                    title="Consultar CNPJ completo (Razão Social, IE, Endereço, E-mail e Telefone)"
+                    title="Validar CPF ou consultar CNPJ completo (Razão Social, IE, Endereço, E-mail e Telefone)"
                   >
                     {cnpjLoading ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
-                    <span>{cnpjLoading ? "Buscando..." : "Buscar CNPJ"}</span>
+                    <span>{cnpjLoading ? "Buscando..." : "Buscar"}</span>
                   </button>
                 </div>
                 {cnpjStatusMsg && (

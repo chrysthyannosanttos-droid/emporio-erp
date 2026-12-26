@@ -1,5 +1,8 @@
 "use server";
 
+import { prisma } from "@emporio/database";
+import { getSession } from "@/lib/session";
+
 export interface CnpjLookupResult {
   name: string;
   tradeName: string;
@@ -180,5 +183,97 @@ export async function lookupCnpjAction(rawCnpj: string): Promise<{
       zipCode,
       isIcmsContributor: Boolean(ie) || !isMei,
     },
+  };
+}
+
+function isValidCpf(cpf: string): boolean {
+  const clean = cpf.replace(/\D/g, "");
+  if (clean.length !== 11 || /^(\d)\1{10}$/.test(clean)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) sum += parseInt(clean[i], 10) * (10 - i);
+  let d1 = 11 - (sum % 11);
+  if (d1 >= 10) d1 = 0;
+  if (d1 !== parseInt(clean[9], 10)) return false;
+
+  sum = 0;
+  for (let i = 0; i < 10; i++) sum += parseInt(clean[i], 10) * (11 - i);
+  let d2 = 11 - (sum % 11);
+  if (d2 >= 10) d2 = 0;
+  return d2 === parseInt(clean[10], 10);
+}
+
+function formatCpfDisplay(clean: string): string {
+  return clean.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+}
+
+/**
+ * Busca unificada sem custo para CPF (11 dígitos: validação oficial + busca no banco)
+ * e CNPJ (14 dígitos: CNPJ.ws + BrasilAPI com IE ativa).
+ */
+export async function lookupDocumentAction(rawDoc: string): Promise<{
+  ok: boolean;
+  kind?: "CPF" | "CNPJ";
+  foundInDb?: boolean;
+  data?: Partial<CnpjLookupResult>;
+  error?: string;
+}> {
+  const clean = (rawDoc || "").replace(/\D/g, "");
+
+  if (clean.length === 14) {
+    const res = await lookupCnpjAction(clean);
+    return { ...res, kind: "CNPJ" };
+  }
+
+  if (clean.length === 11) {
+    if (!isValidCpf(clean)) {
+      return { ok: false, kind: "CPF", error: "CPF inválido. Verifique os dígitos informados." };
+    }
+    const formatted = formatCpfDisplay(clean);
+    const session = await getSession();
+
+    if (session?.companyId) {
+      const existing = await prisma.customer.findFirst({
+        where: {
+          companyId: session.companyId,
+          OR: [{ document: clean }, { document: formatted }],
+        },
+        select: {
+          name: true,
+          email: true,
+          phone: true,
+          address: true,
+          ie: true,
+        },
+      });
+      if (existing) {
+        return {
+          ok: true,
+          kind: "CPF",
+          foundInDb: true,
+          data: {
+            document: formatted,
+            name: existing.name || "",
+            email: existing.email || "",
+            phone: existing.phone || "",
+            address: existing.address || "",
+            ie: existing.ie || "",
+          },
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      kind: "CPF",
+      foundInDb: false,
+      data: {
+        document: formatted,
+      },
+    };
+  }
+
+  return {
+    ok: false,
+    error: "Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.",
   };
 }

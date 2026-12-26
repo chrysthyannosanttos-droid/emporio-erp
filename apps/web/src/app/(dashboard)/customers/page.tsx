@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet, Pencil, Trash2, X, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { getCustomers, updateCustomerType, updateCustomerCreditLimit, updateCustomer, deleteCustomer } from "@/actions/customer";
-import { lookupCnpjAction } from "@/actions/cnpjLookup";
+import { lookupDocumentAction } from "@/actions/cnpjLookup";
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState<any[]>([]);
@@ -481,13 +481,16 @@ export default function CustomersPage() {
                     />
                     <button
                       type="button"
-                      disabled={cnpjLoading || editingCustomer.document.replace(/\D/g, "").length !== 14}
+                      disabled={
+                        cnpjLoading ||
+                        ![11, 14].includes(editingCustomer.document.replace(/\D/g, "").length)
+                      }
                       onClick={async () => {
                         setCnpjLoading(true);
-                        const res = await lookupCnpjAction(editingCustomer.document);
+                        const res = await lookupDocumentAction(editingCustomer.document);
                         setCnpjLoading(false);
                         if (!res.ok || !res.data) {
-                          alert(res.error || "Não foi possível consultar o CNPJ.");
+                          alert(res.error || "Não foi possível validar/consultar o documento.");
                           return;
                         }
                         const d = res.data;
@@ -495,7 +498,7 @@ export default function CustomersPage() {
                           prev
                             ? {
                                 ...prev,
-                                document: d.document,
+                                document: d.document || prev.document,
                                 name: d.name || prev.name,
                                 ie: d.ie || prev.ie,
                                 phone: d.phone || prev.phone,
@@ -504,9 +507,12 @@ export default function CustomersPage() {
                               }
                             : prev
                         );
+                        if (res.kind === "CPF" && !res.foundInDb) {
+                          alert("CPF válido! Nenhum cadastro anterior encontrado no sistema.");
+                        }
                       }}
                       className="px-2.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
-                      title="Buscar CNPJ completo (Razão Social, IE, Endereço, E-mail e Telefone)"
+                      title="Validar CPF ou buscar CNPJ completo (Razão Social, IE, Endereço, E-mail e Telefone)"
                     >
                       {cnpjLoading ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
                       <span>Buscar</span>
