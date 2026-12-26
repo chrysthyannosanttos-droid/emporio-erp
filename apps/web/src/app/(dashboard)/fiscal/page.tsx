@@ -121,6 +121,12 @@ export default function FiscalPage() {
   const [cupomModalInv, setCupomModalInv] = useState<any | null>(null);
   const [danfeGuideOpen, setDanfeGuideOpen] = useState(false);
   const [returningInvoiceId, setReturningInvoiceId] = useState<string | null>(null);
+  const [txResultModal, setTxResultModal] = useState<{
+    ok: boolean;
+    invoice: any;
+    msg: string;
+    accessKey?: string;
+  } | null>(null);
   const [sefazJust, setSefazJust] = useState("");
   const [sefazActionLoading, setSefazActionLoading] = useState(false);
 
@@ -173,17 +179,42 @@ export default function FiscalPage() {
       if (res.ok) {
         const okMsg = `SEFAZ (${res.cStat || "100"}): ${res.xMotivo || "Autorizada"}${res.nProt ? ` • Prot: ${res.nProt}` : ""}`;
         setQueueLogs((prev) => [{ id: invoice.id, number: invoice.number || "—", ok: true, msg: okMsg, time: timeStr }, ...prev].slice(0, 30));
-        if (!fromAuto) setSuccess(`Nota #${invoice.number} autorizada pela SEFAZ! ${okMsg}`);
+        if (!fromAuto) {
+          setSuccess(`Nota #${invoice.number} autorizada pela SEFAZ! ${okMsg}`);
+          setTxResultModal({
+            ok: true,
+            invoice,
+            msg: okMsg,
+            accessKey: res.invoice?.accessKey || invoice.accessKey,
+          });
+        }
       } else {
         const errMsg = res.error || `${res.cStat || "ERR"}: ${res.xMotivo || "Falha na SEFAZ"}`;
         setAttemptedIds((prev) => ({ ...prev, [invoice.id]: true }));
         setQueueLogs((prev) => [{ id: invoice.id, number: invoice.number || "—", ok: false, msg: errMsg, time: timeStr }, ...prev].slice(0, 30));
-        if (!fromAuto) setError(`Nota #${invoice.number}: ${errMsg}`);
+        if (!fromAuto) {
+          setError(`Nota #${invoice.number}: ${errMsg}`);
+          setTxResultModal({
+            ok: false,
+            invoice,
+            msg: errMsg,
+            accessKey: invoice.accessKey,
+          });
+        }
       }
       await loadInvoices(true);
     } catch (e: any) {
       setAttemptedIds((prev) => ({ ...prev, [invoice.id]: true }));
-      if (!fromAuto) setError(e?.message || "Erro ao comunicar com a SEFAZ.");
+      const catchMsg = e?.message || "Erro ao comunicar com a SEFAZ.";
+      if (!fromAuto) {
+        setError(catchMsg);
+        setTxResultModal({
+          ok: false,
+          invoice,
+          msg: catchMsg,
+          accessKey: invoice.accessKey,
+        });
+      }
     } finally {
       isSendingRef.current = false;
       setBusyInvoiceId(null);
@@ -1892,6 +1923,149 @@ export default function FiscalPage() {
         </div>
       )}
       <DanfeCnpjGuideModal open={danfeGuideOpen} onClose={() => setDanfeGuideOpen(false)} />
+
+      {/* Modal de Resultado da Transmissão Manual SEFAZ (na tela, sem precisar rolar) */}
+      {txResultModal && (
+        <div className="fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden animate-in zoom-in-95 duration-200">
+            <div
+              className={`px-6 py-4 flex items-center justify-between text-white ${
+                txResultModal.ok ? "bg-emerald-600" : "bg-red-600"
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                {txResultModal.ok ? <CheckCircle2 size={22} /> : <XCircle size={22} />}
+                <div>
+                  <div className="text-[11px] font-bold uppercase opacity-90">
+                    Retorno SEFAZ-AL
+                  </div>
+                  <h3 className="text-base font-black">
+                    Nota #{txResultModal.invoice?.number || "—"}{" "}
+                    {txResultModal.ok ? "Autorizada!" : "Recusada / Pendente"}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTxResultModal(null)}
+                className="p-1.5 rounded-xl hover:bg-white/20 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div
+                className={`p-4 rounded-2xl border text-sm font-semibold ${
+                  txResultModal.ok
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-red-50 border-red-200 text-red-900"
+                }`}
+              >
+                {txResultModal.msg}
+              </div>
+
+              {!txResultModal.ok && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 font-medium">
+                  <strong>Como resolver:</strong> {getRejectionHint(txResultModal.msg)}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {txResultModal.ok && txResultModal.accessKey ? (
+                  <>
+                    <a
+                      href={`/api/fiscal/pdf/${txResultModal.accessKey}`}
+                      download={`DANFE-NFe-${String(txResultModal.invoice?.number || "0").padStart(6, "0")}.pdf`}
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5"
+                    >
+                      <Download size={14} /> Baixar PDF
+                    </a>
+                    <a
+                      href={`/invoices/danfe/${txResultModal.accessKey}?autoprint=1`}
+                      target="_blank"
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center gap-1.5"
+                    >
+                      <Printer size={14} /> Reimprimir DANFE
+                    </a>
+                    <a
+                      href={`/invoices/danfe/${txResultModal.accessKey}`}
+                      target="_blank"
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1.5"
+                    >
+                      <FileText size={14} /> Abrir DANFE
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inv = txResultModal.invoice;
+                        setTxResultModal(null);
+                        void handleRetransmitSingle(inv, false);
+                      }}
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Send size={14} /> Tentar Subir Novamente
+                    </button>
+                    {txResultModal.invoice?.items?.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const inv = txResultModal.invoice;
+                          setTxResultModal(null);
+                          openEditModal(inv);
+                        }}
+                        className="px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Pencil size={14} /> Corrigir Itens / NCM
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inv = txResultModal.invoice;
+                        setTxResultModal(null);
+                        void handleConsultarSefaz(inv);
+                      }}
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ShieldCheck size={14} /> Consultar SEFAZ
+                    </button>
+                    <a
+                      href="/customers"
+                      target="_blank"
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1.5"
+                    >
+                      Abrir Clientes
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inv = txResultModal.invoice;
+                        setTxResultModal(null);
+                        setSefazJust("Inutilizacao de numeracao por falha ou rejeicao na emissao.");
+                        setSefazActionModal({ inv, mode: "INUTILIZAR" });
+                      }}
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 size={14} /> Inutilizar / Excluir
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setTxResultModal(null)}
+                  className="ml-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
