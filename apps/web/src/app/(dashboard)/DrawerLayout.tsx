@@ -58,6 +58,7 @@ const ROUTE_DEFINITIONS: Record<string, { title: string; iconName: string }> = {
   "/contracts": { title: "Contratos de Venda", iconName: "FileText" },
   "/distribution/orders": { title: "Pedidos", iconName: "ClipboardList" },
   "/customers": { title: "Clientes", iconName: "Users" },
+  "/customers/new": { title: "Novo Cliente", iconName: "Users" },
   "/fiscal": { title: "Central Fiscal & SEFAZ", iconName: "Receipt" },
   "/invoices": { title: "Entrada de Notas", iconName: "Receipt" },
   "/fiscal/decretos": { title: "Decretos AL & NCMs", iconName: "Scale" },

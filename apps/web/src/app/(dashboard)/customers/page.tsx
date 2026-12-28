@@ -1,10 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet, Pencil, Trash2, X, Loader2 } from "lucide-react";
+import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { getCustomers, updateCustomerType, updateCustomerCreditLimit, updateCustomer, deleteCustomer, toggleCustomerActive } from "@/actions/customer";
-import { lookupDocumentAction } from "@/actions/cnpjLookup";
+import { getCustomers, updateCustomerType, updateCustomerCreditLimit, deleteCustomer, toggleCustomerActive } from "@/actions/customer";
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState<any[]>([]);
@@ -13,20 +12,6 @@ export default function CustomersPage() {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"ALL" | "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO">("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
-  const [editingCustomer, setEditingCustomer] = useState<{
-    id: string;
-    name: string;
-    document: string;
-    email: string;
-    phone: string;
-    address: string;
-    ie: string;
-    customerType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO";
-    creditLimit: string;
-    active: boolean;
-  } | null>(null);
-  const [savingCustomer, setSavingCustomer] = useState(false);
-  const [cnpjLoading, setCnpjLoading] = useState(false);
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>([]);
   const [bulkCustomerBusy, setBulkCustomerBusy] = useState(false);
 
@@ -53,31 +38,6 @@ export default function CustomersPage() {
     const val = parseFloat(raw.replace(",", "."));
     if (!Number.isFinite(val) || val < 0) return;
     await updateCustomerCreditLimit(c.id, val);
-    await loadData();
-  }
-
-  async function handleSaveCustomerEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingCustomer) return;
-    setSavingCustomer(true);
-    const res = await updateCustomer({
-      id: editingCustomer.id,
-      name: editingCustomer.name,
-      document: editingCustomer.document,
-      email: editingCustomer.email,
-      phone: editingCustomer.phone,
-      address: editingCustomer.address,
-      ie: editingCustomer.ie,
-      customerType: editingCustomer.customerType,
-      creditLimit: parseFloat(editingCustomer.creditLimit.replace(",", ".")) || 0,
-      active: editingCustomer.active,
-    });
-    setSavingCustomer(false);
-    if (!res.success) {
-      alert(res.error || "Erro ao editar cliente.");
-      return;
-    }
-    setEditingCustomer(null);
     await loadData();
   }
 
@@ -426,27 +386,13 @@ export default function CustomersPage() {
                               <option value="REVENDA">Revenda</option>
                               <option value="FUNCIONARIO">Funcionário (Crediário)</option>
                             </select>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditingCustomer({
-                                  id: c.id,
-                                  name: c.name || "",
-                                  document: c.document || "",
-                                  email: c.email || "",
-                                  phone: c.phone || "",
-                                  address: c.address || "",
-                                  ie: c.ie || "",
-                                  customerType: c.customerType,
-                                  creditLimit: String(c.creditLimit || 0),
-                                  active: c.active !== false,
-                                })
-                              }
-                              className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
-                              title="Editar cadastro do cliente"
+                            <Link
+                              href={`/customers/${c.id}`}
+                              className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 inline-flex items-center justify-center"
+                              title="Editar cadastro completo do cliente (aba)"
                             >
                               <Pencil size={13} />
-                            </button>
+                            </Link>
                             <button
                               type="button"
                               onClick={async () => {
@@ -484,201 +430,6 @@ export default function CustomersPage() {
           </div>
         )}
       </div>
-
-      {editingCustomer && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-              <h3 className="text-base font-black text-gray-900">Editar Cliente</h3>
-              <button
-                type="button"
-                onClick={() => setEditingCustomer(null)}
-                className="p-1 rounded-lg hover:bg-gray-200 text-gray-400 cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <form onSubmit={handleSaveCustomerEdit} className="p-5 space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-gray-600 uppercase mb-1">Nome / Razão Social *</label>
-                <input
-                  type="text"
-                  required
-                  value={editingCustomer.name}
-                  onChange={(e) => setEditingCustomer({ ...editingCustomer, name: e.target.value })}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-medium"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-600 uppercase mb-1">CPF / CNPJ</label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={editingCustomer.document}
-                      onChange={(e) => setEditingCustomer({ ...editingCustomer, document: e.target.value })}
-                      className="flex-1 min-w-0 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono"
-                    />
-                    <button
-                      type="button"
-                      disabled={
-                        cnpjLoading ||
-                        ![11, 14].includes(editingCustomer.document.replace(/\D/g, "").length)
-                      }
-                      onClick={async () => {
-                        setCnpjLoading(true);
-                        const res = await lookupDocumentAction(editingCustomer.document);
-                        setCnpjLoading(false);
-                        if (!res.ok || !res.data) {
-                          alert(res.error || "Não foi possível validar/consultar o documento.");
-                          return;
-                        }
-                        const d = res.data;
-                        setEditingCustomer((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                document: d.document || prev.document,
-                                name: d.name || prev.name,
-                                ie: d.ie || prev.ie,
-                                phone: d.phone || prev.phone,
-                                email: d.email || prev.email,
-                                address: d.address || prev.address,
-                              }
-                            : prev
-                        );
-                        if (res.kind === "CPF" && !res.foundInDb) {
-                          alert("CPF válido! Nenhum cadastro anterior encontrado no sistema.");
-                        }
-                      }}
-                      className="px-2.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
-                      title="Validar CPF ou buscar CNPJ completo (Razão Social, IE, Endereço, E-mail e Telefone)"
-                    >
-                      {cnpjLoading ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
-                      <span>Buscar</span>
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block font-bold text-gray-600 uppercase">Inscrição Estadual (IE)</label>
-                    <label className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={editingCustomer.ie.trim().toUpperCase() === "ISENTO"}
-                        onChange={(e) =>
-                          setEditingCustomer({
-                            ...editingCustomer,
-                            ie: e.target.checked ? "ISENTO" : "",
-                          })
-                        }
-                        className="rounded border-gray-300 text-indigo-600"
-                      />
-                      <span>Isento</span>
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    value={editingCustomer.ie}
-                    readOnly={editingCustomer.ie.trim().toUpperCase() === "ISENTO"}
-                    onChange={(e) => setEditingCustomer({ ...editingCustomer, ie: e.target.value })}
-                    className={`w-full border border-gray-200 rounded-xl px-3 py-2 font-mono ${
-                      editingCustomer.ie.trim().toUpperCase() === "ISENTO"
-                        ? "bg-indigo-50 text-indigo-800 font-bold"
-                        : "bg-gray-50"
-                    }`}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-600 uppercase mb-1">Telefone / WhatsApp</label>
-                  <input
-                    type="text"
-                    value={editingCustomer.phone}
-                    onChange={(e) => setEditingCustomer({ ...editingCustomer, phone: e.target.value })}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-gray-600 uppercase mb-1">E-mail</label>
-                  <input
-                    type="email"
-                    value={editingCustomer.email}
-                    onChange={(e) => setEditingCustomer({ ...editingCustomer, email: e.target.value })}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-gray-600 uppercase mb-1">Endereço</label>
-                <input
-                  type="text"
-                  value={editingCustomer.address}
-                  onChange={(e) => setEditingCustomer({ ...editingCustomer, address: e.target.value })}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
-                />
-              </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-200">
-                <div>
-                  <div className="font-bold text-gray-800 text-xs">Cliente Ativo</div>
-                  <div className="text-[11px] text-gray-500">Clientes inativos não aparecem para novas vendas no caixa</div>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editingCustomer.active}
-                    onChange={(e) => setEditingCustomer({ ...editingCustomer, active: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <div className="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5" />
-                </label>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-600 uppercase mb-1">Tipo</label>
-                  <select
-                    value={editingCustomer.customerType}
-                    onChange={(e) => setEditingCustomer({ ...editingCustomer, customerType: e.target.value as any })}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-bold"
-                  >
-                    <option value="CONSUMIDOR_FINAL">Consumidor Final</option>
-                    <option value="REVENDA">Revenda</option>
-                    <option value="FUNCIONARIO">Funcionário (Crediário)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-gray-600 uppercase mb-1">Limite Crediário (R$)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={editingCustomer.creditLimit}
-                    onChange={(e) => setEditingCustomer({ ...editingCustomer, creditLimit: e.target.value })}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold"
-                  />
-                </div>
-              </div>
-              <div className="pt-3 border-t border-gray-100 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingCustomer(null)}
-                  className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl cursor-pointer"
-                >
-                  Voltar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingCustomer}
-                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl cursor-pointer disabled:opacity-50"
-                >
-                  {savingCustomer ? "Salvando..." : "Salvar Cliente"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

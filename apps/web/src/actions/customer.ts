@@ -41,6 +41,10 @@ export async function createCustomer(formData: FormData) {
       rawType === "REVENDA" || rawType === "FUNCIONARIO" ? rawType : "CONSUMIDOR_FINAL";
     const creditLimitRaw = parseFloat(String(formData.get("creditLimit") || "0").replace(",", "."));
     const creditLimit = Number.isFinite(creditLimitRaw) && creditLimitRaw > 0 ? creditLimitRaw : 0;
+    const region = ((formData.get("region") as string) || "").trim() || null;
+    const notes = ((formData.get("notes") as string) || "").trim() || null;
+    const activeRaw = formData.get("active");
+    const active = activeRaw === null ? true : activeRaw !== "false";
     const personType = document && document.replace(/\D/g, "").length > 11 ? "PJ" : "PF";
 
     const cleanName = (name || "").trim();
@@ -96,6 +100,9 @@ export async function createCustomer(formData: FormData) {
           taxRegime: customerType,
           creditLimit,
           creditUsed: 0,
+          region,
+          notes,
+          active,
           companyId,
         },
       });
@@ -317,6 +324,8 @@ export async function updateCustomer(input: {
   customerType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO";
   creditLimit?: number;
   active?: boolean;
+  region?: string | null;
+  notes?: string | null;
 }) {
   try {
     const companyId = await resolveCompanyId();
@@ -348,6 +357,8 @@ export async function updateCustomer(input: {
         personType,
         taxRegime: input.customerType,
         creditLimit,
+        ...(input.region !== undefined ? { region: input.region?.trim() || null } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
         ...(input.active !== undefined ? { active: Boolean(input.active) } : {}),
       },
     });
@@ -370,6 +381,28 @@ export async function updateCustomer(input: {
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Erro ao editar cliente." };
+  }
+}
+
+export async function getCustomerById(customerId: string) {
+  try {
+    const companyId = await resolveCompanyId();
+    if (!companyId) return { error: "Empresa não localizada.", customer: null };
+    const customer = await prisma.customer.findFirst({
+      where: { id: customerId, companyId },
+    });
+    if (!customer) return { error: "Cliente não encontrado.", customer: null };
+    return {
+      customer: {
+        ...serialize(customer),
+        customerType:
+          customer.taxRegime === "REVENDA" || customer.taxRegime === "FUNCIONARIO"
+            ? customer.taxRegime
+            : "CONSUMIDOR_FINAL",
+      },
+    };
+  } catch (err: any) {
+    return { error: err.message || "Erro ao carregar cliente.", customer: null };
   }
 }
 
