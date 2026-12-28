@@ -1054,7 +1054,8 @@ export async function transmitSefazNfe4(params: {
   const tPag = tPagMap[(params.paymentMethod || "MONEY").toUpperCase()] || "01";
 
   const destClean = (params.customerCpf || "").replace(/\D/g, "");
-  const ieClean = (params.customerIe || "").replace(/\D/g, "");
+  const isExemptIe = (params.customerIe || "").trim().toUpperCase() === "ISENTO";
+  const ieClean = isExemptIe ? "" : (params.customerIe || "").replace(/\D/g, "");
   let destTag = "";
   if (destClean.length === 11) {
     destTag =
@@ -1066,7 +1067,7 @@ export async function transmitSefazNfe4(params: {
   } else if (destClean.length === 14) {
     const destName = sanitizeSefazText(params.customerName || "DESTINATARIO PJ", 60, "DESTINATARIO PJ");
     const destAddr = sanitizeSefazText(params.customerAddress || fiscal.street || "CENTRO", 60, "CENTRO");
-    const destIndIe = ieClean.length >= 4 ? "1" : "9";
+    const destIndIe = isExemptIe ? "2" : ieClean.length >= 4 ? "1" : "9";
     const enderDestXml =
       params.model === "55"
         ? `<enderDest>` +

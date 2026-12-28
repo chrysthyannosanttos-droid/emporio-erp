@@ -353,16 +353,30 @@ export default function NewCustomerPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-                  Inscrição Estadual (Opcional)
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
+                    Inscrição Estadual (Opcional)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ieVal.trim().toUpperCase() === "ISENTO"}
+                      onChange={(e) => setIeVal(e.target.checked ? "ISENTO" : "")}
+                      className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Contribuinte Isento</span>
+                  </label>
+                </div>
                 <input
                   name="ie"
                   type="text"
                   value={ieVal}
+                  readOnly={ieVal.trim().toUpperCase() === "ISENTO"}
                   onChange={(e) => setIeVal(e.target.value)}
-                  className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-mono placeholder:text-gray-400"
-                  placeholder="Isento ou Nº IE"
+                  className={`w-full border border-gray-200 focus:border-blue-500 text-gray-900 px-4 py-2.5 rounded-xl outline-none transition-all text-sm font-mono placeholder:text-gray-400 ${
+                    ieVal.trim().toUpperCase() === "ISENTO" ? "bg-indigo-50 text-indigo-800 font-bold" : "bg-gray-50 focus:bg-white"
+                  }`}
+                  placeholder="Nº da IE ou marque Isento"
                 />
               </div>
             </div>

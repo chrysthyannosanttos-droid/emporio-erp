@@ -560,12 +560,33 @@ export default function CustomersPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="block font-bold text-gray-600 uppercase mb-1">Inscrição Estadual (IE)</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-bold text-gray-600 uppercase">Inscrição Estadual (IE)</label>
+                    <label className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingCustomer.ie.trim().toUpperCase() === "ISENTO"}
+                        onChange={(e) =>
+                          setEditingCustomer({
+                            ...editingCustomer,
+                            ie: e.target.checked ? "ISENTO" : "",
+                          })
+                        }
+                        className="rounded border-gray-300 text-indigo-600"
+                      />
+                      <span>Isento</span>
+                    </label>
+                  </div>
                   <input
                     type="text"
                     value={editingCustomer.ie}
+                    readOnly={editingCustomer.ie.trim().toUpperCase() === "ISENTO"}
                     onChange={(e) => setEditingCustomer({ ...editingCustomer, ie: e.target.value })}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 font-mono"
+                    className={`w-full border border-gray-200 rounded-xl px-3 py-2 font-mono ${
+                      editingCustomer.ie.trim().toUpperCase() === "ISENTO"
+                        ? "bg-indigo-50 text-indigo-800 font-bold"
+                        : "bg-gray-50"
+                    }`}
                   />
                 </div>
               </div>
