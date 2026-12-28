@@ -152,19 +152,42 @@ function renderTabIcon(iconName: string, size = 14) {
 export function DrawerLayout({
   children,
   userName,
-  userRole,
+  userRole: initialUserRole,
   userInitials,
   logoUrl,
   activeModules = [],
   operationTypes = [],
   canMobilePdv = false,
-  effectivePermissions = [],
+  effectivePermissions: initialEffectivePermissions = [],
   isMasterEligible = false,
   isCristiano = false,
   stores = [],
 }: DrawerLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
+
+  const [userRole, setUserRole] = useState(initialUserRole);
+  const [effectivePermissions, setEffectivePermissions] = useState(initialEffectivePermissions);
+
+  useEffect(() => {
+    setUserRole(initialUserRole);
+  }, [initialUserRole]);
+
+  useEffect(() => {
+    setEffectivePermissions(initialEffectivePermissions);
+  }, [initialEffectivePermissions]);
+
+  useEffect(() => {
+    const onPermUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ role?: string; effectivePermissions?: string[] }>).detail;
+      if (detail?.role) setUserRole(detail.role);
+      if (Array.isArray(detail?.effectivePermissions)) {
+        setEffectivePermissions(detail.effectivePermissions);
+      }
+    };
+    window.addEventListener("cybertech:permissions-updated", onPermUpdated);
+    return () => window.removeEventListener("cybertech:permissions-updated", onPermUpdated);
+  }, []);
 
   const [isOpen, setIsOpen] = useState(false);
   const [isPinned, setIsPinned] = useState(false);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ShieldAlert, LogOut } from "lucide-react";
 
@@ -8,6 +8,7 @@ export function ConcurrentSessionWatcher() {
   const router = useRouter();
   const [hasConflict, setHasConflict] = useState(false);
   const [userName, setUserName] = useState<string | null>(null);
+  const lastPermHashRef = useRef<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -25,16 +26,34 @@ export function ConcurrentSessionWatcher() {
         if (data.valid === false && data.reason === "CONCURRENT_LOGIN") {
           setHasConflict(true);
           if (data.userName) setUserName(data.userName);
+          return;
+        }
+
+        if (data.permissionsHash) {
+          if (lastPermHashRef.current !== null && lastPermHashRef.current !== data.permissionsHash) {
+            window.dispatchEvent(
+              new CustomEvent("cybertech:permissions-updated", {
+                detail: {
+                  role: data.role,
+                  effectivePermissions: data.effectivePermissions || [],
+                },
+              })
+            );
+            router.refresh();
+          }
+          lastPermHashRef.current = data.permissionsHash;
         }
       } catch {
         // Silencioso em caso de falha de conexão temporária
       }
     };
 
-    // Checagem periódica a cada 60 segundos
-    const interval = setInterval(checkSession, 60000);
+    checkSession();
 
-    // Checagem quando o usuário volta à aba do navegador
+    // Checagem periódica a cada 8 segundos para aplicar permissões e sessão em tempo real
+    const interval = setInterval(checkSession, 8000);
+
+    // Checagem imediata quando o usuário volta à aba do navegador
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         checkSession();
@@ -42,13 +61,15 @@ export function ConcurrentSessionWatcher() {
     };
 
     window.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", checkSession);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
       window.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", checkSession);
     };
-  }, []);
+  }, [router]);
 
   const handleAcknowledge = () => {
     router.replace("/login?reason=concurrent_session");
