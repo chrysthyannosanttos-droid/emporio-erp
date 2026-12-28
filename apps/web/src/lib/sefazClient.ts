@@ -1265,3 +1265,84 @@ export async function transmitSefazNfe4(params: {
     totalIs: Number(totalIs.toFixed(2)),
   };
 }
+
+/**
+ * Consulta o Cadastro Centralizado de Contribuintes (CCC - CadConsultaCadastro4)
+ * diretamente na SEFAZ (SVRS) usando o Certificado Digital A1 da empresa.
+ */
+export async function querySefazCadastroContribuinte(
+  companyId: string,
+  rawCnpj: string,
+  uf = "AL"
+): Promise<{
+  found: boolean;
+  ie?: string | null;
+  name?: string | null;
+  cSit?: string | null;
+  address?: string | null;
+  city?: string | null;
+  uf?: string | null;
+}> {
+  const clean = (rawCnpj || "").replace(/\D/g, "");
+  if (clean.length !== 14) return { found: false };
+
+  const fiscal = await prisma.fiscalConfig.findUnique({ where: { companyId } });
+  if (!fiscal) return { found: false };
+  const pfxBuffer = loadCertificateBuffer(fiscal);
+  if (!pfxBuffer || !fiscal.certPassword) return { found: false };
+
+  const { certPem, keyPem } = extractPemCredentials(pfxBuffer, fiscal.certPassword);
+  const ufCode = (uf || fiscal.state || "AL").toUpperCase();
+
+  const soap =
+    `<?xml version="1.0" encoding="utf-8"?>` +
+    `<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">` +
+    `<soap12:Body>` +
+    `<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/CadConsultaCadastro4">` +
+    `<ConsCad xmlns="http://www.portalfiscal.inf.br/nfe" versao="2.00">` +
+    `<infCons><xServ>CONS-CAD</xServ><UF>${ufCode}</UF><CNPJ>${clean}</CNPJ></infCons>` +
+    `</ConsCad>` +
+    `</nfeDadosMsg>` +
+    `</soap12:Body>` +
+    `</soap12:Envelope>`;
+
+  const res = await soapPostMtls(
+    "https://cad.svrs.rs.gov.br/ws/cadconsultacadastro/cadconsultacadastro4.asmx",
+    soap,
+    certPem,
+    keyPem
+  );
+
+  const cStat = (res.body.match(/<cStat>(.*?)<\/cStat>/) || [])[1] || "";
+  if (cStat !== "111" && cStat !== "112") {
+    return { found: false };
+  }
+
+  const infCads = [...res.body.matchAll(/<infCad>([\s\S]*?)<\/infCad>/g)].map((m) => m[1]);
+  const activeCad = infCads.find((c) => /<cSit>1<\/cSit>/.test(c)) || infCads[0];
+  if (!activeCad) return { found: false };
+
+  const ie = (activeCad.match(/<IE>(.*?)<\/IE>/) || [])[1]?.trim() || null;
+  const xNome = (activeCad.match(/<xNome>(.*?)<\/xNome>/) || [])[1]?.trim() || null;
+  const cSit = (activeCad.match(/<cSit>(.*?)<\/cSit>/) || [])[1]?.trim() || null;
+  const xLgr = (activeCad.match(/<xLgr>(.*?)<\/xLgr>/) || [])[1]?.trim() || "";
+  const nro = (activeCad.match(/<nro>(.*?)<\/nro>/) || [])[1]?.trim() || "";
+  const xBairro = (activeCad.match(/<xBairro>(.*?)<\/xBairro>/) || [])[1]?.trim() || "";
+  const xMun = (activeCad.match(/<xMun>(.*?)<\/xMun>/) || [])[1]?.trim() || "";
+  const ufRes = (activeCad.match(/<UF>(.*?)<\/UF>/) || [])[1]?.trim() || ufCode;
+  const cep = (activeCad.match(/<CEP>(.*?)<\/CEP>/) || [])[1]?.trim() || "";
+
+  const address = [xLgr, nro ? `Nº ${nro}` : null, xBairro, xMun && ufRes ? `${xMun} - ${ufRes}` : null, cep ? `CEP ${cep}` : null]
+    .filter(Boolean)
+    .join(", ");
+
+  return {
+    found: true,
+    ie,
+    name: xNome,
+    cSit,
+    address: address || null,
+    city: xMun || null,
+    uf: ufRes,
+  };
+}

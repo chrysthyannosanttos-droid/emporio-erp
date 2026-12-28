@@ -2,6 +2,7 @@
 
 import { prisma } from "@emporio/database";
 import { getSession } from "@/lib/session";
+import { querySefazCadastroContribuinte } from "@/lib/sefazClient";
 
 export interface CnpjLookupResult {
   name: string;
@@ -97,9 +98,22 @@ export async function lookupCnpjAction(rawCnpj: string): Promise<{
   const est = cnpjWsData?.estabelecimento || {};
   const ies: any[] = Array.isArray(est.inscricoes_estaduais) ? est.inscricoes_estaduais : [];
   const activeIeObj = ies.find((x) => x?.ativo === true) || ies[0];
-  const ie = String(
+  let ie = String(
     activeIeObj?.inscricao_estadual || brasilApiData?.inscricao_estadual || ""
   ).trim();
+
+  const stateHint = est.estado?.sigla || brasilApiData?.uf || "AL";
+  if (!ie) {
+    try {
+      const session = await getSession();
+      if (session?.companyId) {
+        const ccc = await querySefazCadastroContribuinte(session.companyId, clean, stateHint);
+        if (ccc.found && ccc.ie) {
+          ie = ccc.ie;
+        }
+      }
+    } catch {}
+  }
 
   const isMei =
     cnpjWsData?.simples?.mei === "Sim" || Boolean(brasilApiData?.opcao_pelo_mei);

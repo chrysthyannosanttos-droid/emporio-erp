@@ -9,6 +9,7 @@ import {
   cancelSefazNfe4,
   sendSefazCartaCorrecao,
   inutilizarSefazNumeracao,
+  querySefazCadastroContribuinte,
 } from "@/lib/sefazClient";
 import { sendDanfeEmailForCompany } from "@/lib/danfeService";
 import { lookupCnpjAction } from "./cnpjLookup";
@@ -288,12 +289,13 @@ export async function simulateInvoiceEmission(
           isRate: Number((it.product as any)?.isRate || 0),
         })),
       });
-      // Se SEFAZ acusar IE não vinculada ao CNPJ (234), consulta IE real para o CNPJ atual e reenvia
-      if (!sefazRes.authorized && sefazRes.cStat === "234" && sale.customer?.id) {
+      // Se SEFAZ acusar IE não vinculada (234) ou IE não informada (232), consulta CCC oficial na SEFAZ e reenvia
+      if (!sefazRes.authorized && ["232", "234"].includes(sefazRes.cStat) && sale.customer?.id) {
         const cleanCustDoc = (sale.customer.document || "").replace(/\D/g, "");
         if (cleanCustDoc.length === 14) {
-          const cnpjRes = await lookupCnpjAction(cleanCustDoc).catch(() => null);
-          const nextIe = cnpjRes?.ok && cnpjRes.data?.ie ? cnpjRes.data.ie : null;
+          const cccRes = await querySefazCadastroContribuinte(companyId, cleanCustDoc, fiscalConfig.state || "AL").catch(() => null);
+          const cnpjRes = !cccRes?.ie ? await lookupCnpjAction(cleanCustDoc).catch(() => null) : null;
+          const nextIe = cccRes?.ie || (cnpjRes?.ok && cnpjRes.data?.ie ? cnpjRes.data.ie : null);
           resolvedCustomerIe = nextIe;
           await prisma.customer.update({
             where: { id: sale.customer.id },
@@ -539,12 +541,13 @@ export async function retransmitInvoiceAction(
 
     let sefazRes = await transmitSefazNfe4(buildTransmitPayload(invoiceNumber, key));
 
-    // Se SEFAZ acusar IE não vinculada ao CNPJ (234), busca IE real para o CNPJ atual (ou limpa se isento) e reenvia
-    if (!sefazRes.authorized && sefazRes.cStat === "234" && sale.customer?.id) {
+    // Se SEFAZ acusar IE não vinculada (234) ou IE não informada (232), consulta CCC oficial na SEFAZ (ou base pública) e reenvia
+    if (!sefazRes.authorized && ["232", "234"].includes(sefazRes.cStat) && sale.customer?.id) {
       const cleanCustDoc = (sale.customer.document || "").replace(/\D/g, "");
       if (cleanCustDoc.length === 14) {
-        const cnpjRes = await lookupCnpjAction(cleanCustDoc).catch(() => null);
-        const nextIe = cnpjRes?.ok && cnpjRes.data?.ie ? cnpjRes.data.ie : null;
+        const cccRes = await querySefazCadastroContribuinte(companyId, cleanCustDoc, fiscalConfig.state || "AL").catch(() => null);
+        const cnpjRes = !cccRes?.ie ? await lookupCnpjAction(cleanCustDoc).catch(() => null) : null;
+        const nextIe = cccRes?.ie || (cnpjRes?.ok && cnpjRes.data?.ie ? cnpjRes.data.ie : null);
         resolvedRetransmitIe = nextIe;
         await prisma.customer.update({
           where: { id: sale.customer.id },
