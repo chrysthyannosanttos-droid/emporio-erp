@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { Users, Search, Plus, Store, UserCheck, FileText, Handshake, Briefcase, Wallet, Pencil, Trash2, X, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { getCustomers, updateCustomerType, updateCustomerCreditLimit, updateCustomer, deleteCustomer } from "@/actions/customer";
+import { getCustomers, updateCustomerType, updateCustomerCreditLimit, updateCustomer, deleteCustomer, toggleCustomerActive } from "@/actions/customer";
 import { lookupDocumentAction } from "@/actions/cnpjLookup";
 
 export default function CustomersPage() {
@@ -12,6 +12,7 @@ export default function CustomersPage() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"ALL" | "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO">("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
   const [editingCustomer, setEditingCustomer] = useState<{
     id: string;
     name: string;
@@ -22,6 +23,7 @@ export default function CustomersPage() {
     ie: string;
     customerType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO";
     creditLimit: string;
+    active: boolean;
   } | null>(null);
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [cnpjLoading, setCnpjLoading] = useState(false);
@@ -68,6 +70,7 @@ export default function CustomersPage() {
       ie: editingCustomer.ie,
       customerType: editingCustomer.customerType,
       creditLimit: parseFloat(editingCustomer.creditLimit.replace(",", ".")) || 0,
+      active: editingCustomer.active,
     });
     setSavingCustomer(false);
     if (!res.success) {
@@ -116,8 +119,11 @@ export default function CustomersPage() {
       c.name?.toLowerCase().includes(search.toLowerCase()) ||
       (c.document || "").toLowerCase().includes(search.toLowerCase()) ||
       (c.email || "").toLowerCase().includes(search.toLowerCase());
-    if (typeFilter === "ALL") return matchesSearch;
-    return matchesSearch && c.customerType === typeFilter;
+    const matchesType = typeFilter === "ALL" || c.customerType === typeFilter;
+    const isActive = c.active !== false;
+    const matchesStatus =
+      statusFilter === "ALL" || (statusFilter === "ACTIVE" ? isActive : !isActive);
+    return matchesSearch && matchesType && matchesStatus;
   });
 
   const revendaCount = customers.filter((c) => c.customerType === "REVENDA").length;
@@ -222,6 +228,15 @@ export default function CustomersPage() {
             >
               <Briefcase size={13} /> Funcionários ({funcionarioCount})
             </button>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as any)}
+              className="px-3 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-700 border border-gray-200 outline-none cursor-pointer"
+            >
+              <option value="ALL">Status: Todos</option>
+              <option value="ACTIVE">Somente Ativos</option>
+              <option value="INACTIVE">Somente Inativos</option>
+            </select>
           </div>
         </div>
 
@@ -349,7 +364,14 @@ export default function CustomersPage() {
                             {c.name.charAt(0).toUpperCase()}
                           </div>
                           <div>
-                            <div>{c.name}</div>
+                            <div className="flex items-center gap-2">
+                              <span className={c.active === false ? "line-through text-gray-400" : ""}>{c.name}</span>
+                              {c.active === false && (
+                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                                  INATIVO
+                                </span>
+                              )}
+                            </div>
                             {isFuncionario && (
                               <div className="text-[11px] font-mono text-amber-700 font-semibold">
                                 Em aberto: R$ {Number(c.creditUsed || 0).toFixed(2).replace(".", ",")}
@@ -417,12 +439,30 @@ export default function CustomersPage() {
                                   ie: c.ie || "",
                                   customerType: c.customerType,
                                   creditLimit: String(c.creditLimit || 0),
+                                  active: c.active !== false,
                                 })
                               }
                               className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer"
                               title="Editar cadastro do cliente"
                             >
                               <Pencil size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextActive = c.active === false;
+                                const res = await toggleCustomerActive(c.id, nextActive);
+                                if (!res.success) alert(res.error || "Erro ao alterar status");
+                                else await loadData();
+                              }}
+                              className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                                c.active === false
+                                  ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                                  : "bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border-slate-200"
+                              }`}
+                              title={c.active === false ? "Reativar cliente" : "Inativar cliente"}
+                            >
+                              {c.active === false ? "Ativar" : "Inativar"}
                             </button>
                             <button
                               type="button"
@@ -557,6 +597,21 @@ export default function CustomersPage() {
                   onChange={(e) => setEditingCustomer({ ...editingCustomer, address: e.target.value })}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2"
                 />
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-200">
+                <div>
+                  <div className="font-bold text-gray-800 text-xs">Cliente Ativo</div>
+                  <div className="text-[11px] text-gray-500">Clientes inativos não aparecem para novas vendas no caixa</div>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingCustomer.active}
+                    onChange={(e) => setEditingCustomer({ ...editingCustomer, active: e.target.checked })}
+                    className="sr-only peer"
+                  />
+                  <div className="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5" />
+                </label>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

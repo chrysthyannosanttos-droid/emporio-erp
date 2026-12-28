@@ -345,6 +345,7 @@ model Customer {
   email     String?
   phone     String?
   address   String?
+  active    Boolean  @default(true)
   companyId String
   sellerId  String?  // Vendedor responsável pelo cliente
   createdAt       DateTime @default(now())

@@ -1485,7 +1485,7 @@ function PDVContainer() {
     try {
       const res = await getCustomers();
       if (Array.isArray(res.customers)) {
-        setCustomersList(res.customers);
+        setCustomersList(res.customers.filter((c: any) => c.active !== false));
       }
     } catch {}
   }, []);

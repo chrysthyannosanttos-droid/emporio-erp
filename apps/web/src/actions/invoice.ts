@@ -255,7 +255,7 @@ export async function simulateInvoiceEmission(
 
     let sefazErrorMsg: string | null = null;
     try {
-      const sefazRes = await transmitSefazNfe4({
+      let sefazRes = await transmitSefazNfe4({
         companyId,
         key,
         model,
@@ -288,6 +288,52 @@ export async function simulateInvoiceEmission(
           isRate: Number((it.product as any)?.isRate || 0),
         })),
       });
+      // Se SEFAZ acusar IE não vinculada ao CNPJ (234), consulta IE real para o CNPJ atual e reenvia
+      if (!sefazRes.authorized && sefazRes.cStat === "234" && sale.customer?.id) {
+        const cleanCustDoc = (sale.customer.document || "").replace(/\D/g, "");
+        if (cleanCustDoc.length === 14) {
+          const cnpjRes = await lookupCnpjAction(cleanCustDoc).catch(() => null);
+          const nextIe = cnpjRes?.ok && cnpjRes.data?.ie ? cnpjRes.data.ie : null;
+          resolvedCustomerIe = nextIe;
+          await prisma.customer.update({
+            where: { id: sale.customer.id },
+            data: { ie: nextIe },
+          });
+          sefazRes = await transmitSefazNfe4({
+            companyId,
+            key,
+            model,
+            series,
+            number: invoiceNumber,
+            total: Number(sale.total),
+            discount: Number(sale.discount || 0),
+            paymentMethod: sale.payments?.[0]?.paymentMethod || "MONEY",
+            customerCpf: sale.customer?.document || null,
+            customerName: sale.customer?.name || null,
+            customerIe: resolvedCustomerIe,
+            customerAddress: sale.customer?.address || null,
+            items: sale.items.map((it) => ({
+              name: it.product?.name || "PRODUTO",
+              barcode: it.product?.barcode,
+              ncm: it.product?.ncm,
+              cfop: it.product?.cfop,
+              csosn: it.product?.csosn,
+              unit: it.product?.unit,
+              quantity: Number(it.quantity),
+              unitPrice: Number(it.unitPrice),
+              cstIbsCbs: (it.product as any)?.cstIbsCbs ?? null,
+              cClassTrib: (it.product as any)?.cClassTrib ?? null,
+              ibsRate: Number((it.product as any)?.ibsRate || 0),
+              ibsUfRate: Number((it.product as any)?.ibsUfRate || 0),
+              ibsMunRate: Number((it.product as any)?.ibsMunRate || 0),
+              cbsRate: Number((it.product as any)?.cbsRate || 0),
+              cstIs: (it.product as any)?.cstIs ?? null,
+              cClassTribIs: (it.product as any)?.cClassTribIs ?? null,
+              isRate: Number((it.product as any)?.isRate || 0),
+            })),
+          });
+        }
+      }
       if (!sefazRes.authorized) {
         sefazErrorMsg = sefazRes.cStat
           ? `SEFAZ (${sefazRes.cStat}): ${sefazRes.xMotivo}`
@@ -492,6 +538,21 @@ export async function retransmitInvoiceAction(
     });
 
     let sefazRes = await transmitSefazNfe4(buildTransmitPayload(invoiceNumber, key));
+
+    // Se SEFAZ acusar IE não vinculada ao CNPJ (234), busca IE real para o CNPJ atual (ou limpa se isento) e reenvia
+    if (!sefazRes.authorized && sefazRes.cStat === "234" && sale.customer?.id) {
+      const cleanCustDoc = (sale.customer.document || "").replace(/\D/g, "");
+      if (cleanCustDoc.length === 14) {
+        const cnpjRes = await lookupCnpjAction(cleanCustDoc).catch(() => null);
+        const nextIe = cnpjRes?.ok && cnpjRes.data?.ie ? cnpjRes.data.ie : null;
+        resolvedRetransmitIe = nextIe;
+        await prisma.customer.update({
+          where: { id: sale.customer.id },
+          data: { ie: nextIe },
+        });
+        sefazRes = await transmitSefazNfe4(buildTransmitPayload(invoiceNumber, key));
+      }
+    }
 
     // Se a SEFAZ acusar Duplicidade (204 ou 539), reserva atomicamente o próximo número oficial da sequência e reenvia
     if (!sefazRes.authorized && ["204", "539"].includes(sefazRes.cStat)) {

@@ -316,6 +316,7 @@ export async function updateCustomer(input: {
   ie?: string | null;
   customerType: "REVENDA" | "CONSUMIDOR_FINAL" | "FUNCIONARIO";
   creditLimit?: number;
+  active?: boolean;
 }) {
   try {
     const companyId = await resolveCompanyId();
@@ -347,6 +348,7 @@ export async function updateCustomer(input: {
         personType,
         taxRegime: input.customerType,
         creditLimit,
+        ...(input.active !== undefined ? { active: Boolean(input.active) } : {}),
       },
     });
 
@@ -368,6 +370,40 @@ export async function updateCustomer(input: {
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Erro ao editar cliente." };
+  }
+}
+
+export async function toggleCustomerActive(customerId: string, active: boolean) {
+  try {
+    const companyId = await resolveCompanyId();
+    if (!companyId) return { success: false, error: "Empresa não localizada." };
+
+    const existing = await prisma.customer.findFirst({
+      where: { id: customerId, companyId },
+    });
+    if (!existing) return { success: false, error: "Cliente não encontrado." };
+
+    await prisma.customer.update({
+      where: { id: existing.id },
+      data: { active: Boolean(active) },
+    });
+
+    await logAudit({
+      operation: "CUSTOMER_STATUS",
+      action: "UPDATE",
+      entity: "Customer",
+      entityId: existing.id,
+      oldValue: existing.active ? "ATIVO" : "INATIVO",
+      newValue: active ? "ATIVO" : "INATIVO",
+      companyId,
+    });
+
+    revalidatePath("/customers");
+    revalidatePath("/pdv");
+    revalidatePath("/vendas-diretas");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Erro ao alterar status do cliente." };
   }
 }
 

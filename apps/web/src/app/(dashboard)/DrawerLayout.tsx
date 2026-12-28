@@ -461,7 +461,12 @@ export function DrawerLayout({
                 hasModule("DISTRIBUTION_ORDERS") && { href: "/distribution/orders", icon: <ClipboardList size={15} />, label: "Pedidos", active: Boolean(pathname?.startsWith("/distribution/orders")) },
                 hasModule("HOTEL_TABS") && { href: "/comandas", icon: <BedDouble size={15} />, label: "Comandas / Quartos", active: Boolean(pathname?.startsWith("/comandas")) },
                 (isCristiano || hasModule("CONTRACTS")) && { href: "/contracts", icon: <FileText size={15} />, label: "Contratos de Venda", active: pathname === "/contracts" },
-                hasModule("CRM") && { href: "/customers", icon: <Users size={15} />, label: "Clientes", active: pathname === "/customers" },
+                (hasModule("CRM") || hasEffectivePermission(userRole, effectivePermissions, "crm.customers")) && {
+                  href: "/customers",
+                  icon: <Users size={15} />,
+                  label: "Clientes",
+                  active: pathname === "/customers",
+                },
               ].filter(Boolean) as Array<{ href: string; icon: React.ReactNode; label: string; active: boolean }>,
             },
             {
