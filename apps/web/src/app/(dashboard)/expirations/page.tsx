@@ -60,6 +60,8 @@ export default function ExpirationsPage() {
   // Modal: Lançar Validade / Lote
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
   const [batchProductId, setBatchProductId] = useState("");
+  const [batchProductSearch, setBatchProductSearch] = useState("");
+  const [zeroDisposeFlag, setZeroDisposeFlag] = useState(true);
   const [batchNumber, setBatchNumber] = useState("");
   const [batchExpirationDate, setBatchExpirationDate] = useState("");
   const [batchQuantity, setBatchQuantity] = useState("10");
@@ -592,23 +594,43 @@ export default function ExpirationsPage() {
               </button>
             </div>
             <form onSubmit={handleCreateBatch} className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-600 mb-1 uppercase">
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-gray-600 uppercase">
                   Produto *
                 </label>
-                <select
-                  value={batchProductId}
-                  onChange={(e) => setBatchProductId(e.target.value)}
-                  required
-                  className="w-full bg-gray-50 border border-gray-200 text-gray-900 px-3 py-2.5 rounded-xl text-xs font-semibold outline-none focus:border-blue-500"
-                >
-                  <option value="">Selecione um produto cadastrado...</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.unit}) — Estoque: {p.stock}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type="text"
+                  value={batchProductSearch}
+                  onChange={(e) => setBatchProductSearch(e.target.value)}
+                  placeholder="Buscar produto por nome..."
+                  className="w-full bg-white border border-gray-300 text-gray-900 px-3 py-2 rounded-xl text-xs outline-none focus:border-blue-500"
+                />
+                <div className="max-h-44 overflow-y-auto bg-gray-50 border border-gray-200 rounded-xl divide-y divide-gray-200">
+                  {products
+                    .filter((p) => {
+                      const q = batchProductSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return p.name?.toLowerCase().includes(q) || (p.barcode || "").toLowerCase().includes(q);
+                    })
+                    .slice(0, 50)
+                    .map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setBatchProductId(p.id)}
+                        className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                          batchProductId === p.id
+                            ? "bg-blue-50 text-blue-900 font-bold"
+                            : "hover:bg-white text-gray-800"
+                        }`}
+                      >
+                        <span className="truncate font-semibold">{p.name}</span>
+                        <span className="font-mono text-[11px] text-gray-500 shrink-0">
+                          {p.stock} {p.unit}
+                        </span>
+                      </button>
+                    ))}
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -809,16 +831,37 @@ export default function ExpirationsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1 uppercase">
-                  Quantidade a Baixar ({disposeItem.unit}) *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-gray-700 uppercase">
+                    Quantidade a Baixar ({disposeItem.unit}) *
+                  </label>
+                  {Number(disposeItem.currentStock || 0) > 0 && (
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={zeroDisposeFlag}
+                        onChange={(e) => {
+                          setZeroDisposeFlag(e.target.checked);
+                          if (e.target.checked) {
+                            setDisposeQty(String(Number(disposeItem.currentStock || 0)));
+                          }
+                        }}
+                        className="rounded border-red-300 text-red-600"
+                      />
+                      <span>Zerar estoque ({disposeItem.currentStock} {disposeItem.unit})</span>
+                    </label>
+                  )}
+                </div>
                 <input
                   type="number"
                   step="0.01"
                   min="0.01"
                   required
                   value={disposeQty}
-                  onChange={(e) => setDisposeQty(e.target.value)}
+                  onChange={(e) => {
+                    setZeroDisposeFlag(false);
+                    setDisposeQty(e.target.value);
+                  }}
                   className="w-full bg-gray-50 border-2 border-red-300 focus:border-red-500 text-gray-900 font-mono font-black text-xl px-4 py-2.5 rounded-xl outline-none"
                 />
                 <p className="text-[11px] text-red-700 font-bold mt-1">

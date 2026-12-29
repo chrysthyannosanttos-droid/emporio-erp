@@ -19,7 +19,9 @@ import {
   RefreshCw,
   Ban,
   RotateCcw,
+  Printer,
 } from "lucide-react";
+import { printTechnicalSheet } from "@/lib/printRecipeSheet";
 import {
   getProductionWorkspace,
   saveRecipe,
@@ -639,6 +641,14 @@ export default function ProductionPage() {
                         >
                           {isInactive ? <RotateCcw size={12} /> : <Ban size={12} />}
                           <span>{isInactive ? "Reativar" : "Inativar"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => printTechnicalSheet(recipe)}
+                          title="Imprimir Ficha Técnica"
+                          className="p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                        >
+                          <Printer size={14} />
                         </button>
                         <button
                           type="button"

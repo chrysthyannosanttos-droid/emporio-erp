@@ -16,7 +16,9 @@ import {
   CheckCircle2,
   RefreshCw,
   AlertCircle,
+  Printer,
 } from "lucide-react";
+import { printTechnicalSheet } from "@/lib/printRecipeSheet";
 import {
   getProductionWorkspace,
   saveRecipe,
@@ -644,6 +646,13 @@ export default function RestaurantRecipesPage() {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => printTechnicalSheet(selectedRecipe)}
+                      className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer size={14} /> Imprimir Ficha
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleOpenEditRecipe(selectedRecipe)}

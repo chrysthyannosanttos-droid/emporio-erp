@@ -502,7 +502,7 @@ export function DrawerLayout({
                 hasModule("STOCK") && { href: "/stock/inventory", icon: <ClipboardCheck size={15} />, label: "Balanço & Inventário", active: pathname === "/stock/inventory" },
                 hasModule("LOSSES") && { href: "/losses", icon: <AlertTriangle size={15} />, label: "Avarias & Perdas", active: Boolean(pathname?.startsWith("/losses")) },
                 hasModule("COI") && { href: "/coi", icon: <Sliders size={15} />, label: "Operações de Estoque (COI)", active: pathname === "/coi" },
-                hasModule("PRODUCTION") && { href: "/production", icon: <Hammer size={15} />, label: "Produção Própria", active: Boolean(pathname?.startsWith("/production")) },
+                (hasModule("PRODUCTION") || hasEffectivePermission(userRole, effectivePermissions, "production.manage")) && { href: "/production", icon: <Hammer size={15} />, label: "Produção Própria", active: Boolean(pathname?.startsWith("/production")) },
                 hasModule("ASSETS") && { href: "/assets", icon: <Shield size={15} />, label: "Ativo Imobilizado", active: pathname === "/assets" },
               ].filter(Boolean) as Array<{ href: string; icon: React.ReactNode; label: string; active: boolean }>,
             },
@@ -512,7 +512,7 @@ export function DrawerLayout({
               items: [
                 hasModule("RESTAURANT") && { href: "/restaurant/pdv", icon: <Utensils size={15} />, label: "PDV Touch & Mesas", active: Boolean(pathname?.startsWith("/restaurant/pdv")) },
                 hasModule("RESTAURANT") && { href: "/restaurant/kds", icon: <ChefHat size={15} />, label: "Cozinha (KDS)", active: Boolean(pathname?.startsWith("/restaurant/kds")) },
-                hasModule("RECIPES") && { href: "/restaurant/recipes", icon: <BookOpen size={15} />, label: "Fichas Técnicas", active: Boolean(pathname?.startsWith("/restaurant/recipes")) },
+                (hasModule("RECIPES") || hasEffectivePermission(userRole, effectivePermissions, "restaurant.recipes")) && { href: "/restaurant/recipes", icon: <BookOpen size={15} />, label: "Fichas Técnicas", active: Boolean(pathname?.startsWith("/restaurant/recipes")) },
               ].filter(Boolean) as Array<{ href: string; icon: React.ReactNode; label: string; active: boolean }>,
             },
             {

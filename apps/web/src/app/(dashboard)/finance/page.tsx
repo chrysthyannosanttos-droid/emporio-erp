@@ -17,6 +17,7 @@ import {
   Pencil,
   Trash2,
   RotateCcw,
+  Printer,
 } from "lucide-react";
 import { RealReconciliationPanel } from "./_components/RealReconciliationPanel";
 import { ChartOfAccountsView } from "./_components/ChartOfAccountsView";
@@ -165,7 +166,24 @@ export default function FinancePage() {
   const [selectedCrediarioTxIds, setSelectedCrediarioTxIds] = useState<string[]>([]);
   const [settlementMethod, setSettlementMethod] = useState<"FOLHA" | "DINHEIRO" | "PIX" | "CARTAO">("FOLHA");
   const [settlingCrediario, setSettlingCrediario] = useState(false);
+  const [lastCrediarioReceipt, setLastCrediarioReceipt] = useState<{
+    customerName: string;
+    method: string;
+    totalPaid: number;
+    entries: Array<{ description: string; date: string; amount: number }>;
+    paidAt: string;
+  } | null>(null);
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [showNewCatInput, setShowNewCatInput] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("CYBERTECH_FINANCE_CUSTOM_CATEGORIES") || "[]");
+      if (Array.isArray(saved)) setCustomCategories(saved.filter((x) => typeof x === "string" && x.trim()));
+    } catch {}
+  }, []);
 
   // Filtro de Data Definida pelo Usuário (De / Até) para A Pagar e A Receber
   const [payableStart, setPayableStart] = useState<string>(addDaysIso(0).iso);
@@ -280,8 +298,82 @@ export default function FinancePage() {
     setSelectedCrediarioTxIds(pendingIds);
   };
 
+  const printCrediarioReceipt = (receipt: {
+    customerName: string;
+    method: string;
+    totalPaid: number;
+    entries: Array<{ description: string; date: string; amount: number }>;
+    paidAt: string;
+  }) => {
+    const methodLabel =
+      receipt.method === "FOLHA"
+        ? "Desconto em Folha"
+        : receipt.method === "CARTAO"
+        ? "Cartão"
+        : receipt.method === "PIX"
+        ? "PIX"
+        : "Dinheiro";
+    const rowsHtml = receipt.entries
+      .map(
+        (en) => `
+        <tr>
+          <td style="padding:2px 0;font-size:10px;">${en.description || "Compra Crediário"}<br/><span style="font-size:9px;">${en.date}</span></td>
+          <td style="padding:2px 0;font-size:10px;text-align:right;font-weight:900;">R$ ${fmt(en.amount)}</td>
+        </tr>`
+      )
+      .join("");
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cupom de Baixa de Crediário</title>
+<style>
+@page{size:80mm auto;margin:0}
+*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color:#000!important}
+body{font-family:'Courier New',monospace;font-size:11px;font-weight:700;width:80mm;padding:4mm 3mm;margin:0;background:#fff;line-height:1.3}
+.center{text-align:center}
+.sep{border-top:1px dashed #000;margin:6px 0}
+.sep-solid{border-top:1px solid #000;margin:6px 0}
+table{width:100%;border-collapse:collapse}
+</style>
+</head><body>
+<div class="center" style="font-size:13px;font-weight:900;">EMPÓRIO AGROBELÉM</div>
+<div class="center" style="font-size:10px;">COMPROVANTE DE BAIXA DE CREDIÁRIO</div>
+<div class="sep-solid"></div>
+<div><strong>Cliente/Func.:</strong> ${receipt.customerName}</div>
+<div><strong>Data da Baixa:</strong> ${receipt.paidAt}</div>
+<div><strong>Forma Pagto:</strong> ${methodLabel}</div>
+<div class="sep"></div>
+<table>
+  <thead><tr><th style="text-align:left;font-size:9.5px;border-bottom:1px solid #000;">LANÇAMENTO</th><th style="text-align:right;font-size:9.5px;border-bottom:1px solid #000;">VALOR</th></tr></thead>
+  <tbody>${rowsHtml}</tbody>
+</table>
+<div class="sep-solid"></div>
+<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:900;">
+  <span>TOTAL PAGO:</span>
+  <span>R$ ${fmt(receipt.totalPaid)}</span>
+</div>
+<div class="sep"></div>
+<div style="margin-top:14mm;border-top:1px solid #000;padding-top:3px;" class="center">
+  Assinatura do Cliente / Responsável
+</div>
+<div class="center" style="font-size:9px;margin-top:6px;">Documento não fiscal · Recibo de quitação</div>
+<div style="height:6mm"></div>
+</body></html>`;
+    const win = window.open("", "_blank", "width=360,height=600");
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      setTimeout(() => {
+        win.focus();
+        win.print();
+      }, 250);
+    }
+  };
+
   const handleSettleCrediario = async () => {
     if (!activeCrediarioEmp || selectedCrediarioTxIds.length === 0) return;
+    const settledEntries = (activeCrediarioEmp.entries || []).filter((e: any) =>
+      selectedCrediarioTxIds.includes(e.transactionId)
+    );
+    const totalPaid = settledEntries.reduce((a: number, b: any) => a + Number(b.amount || 0), 0);
     setSettlingCrediario(true);
     const res = await settleEmployeeCrediario({
       customerId: activeCrediarioEmp.id,
@@ -293,6 +385,19 @@ export default function FinancePage() {
       alert(res.error || "Erro ao quitar crediário");
       return;
     }
+    const receipt = {
+      customerName: activeCrediarioEmp.name,
+      method: settlementMethod,
+      totalPaid,
+      entries: settledEntries.map((e: any) => ({
+        description: e.description || "Compra no Crediário",
+        date: e.date ? new Date(e.date).toLocaleDateString("pt-BR") : "",
+        amount: Number(e.amount || 0),
+      })),
+      paidAt: new Date().toLocaleString("pt-BR"),
+    };
+    setLastCrediarioReceipt(receipt);
+    printCrediarioReceipt(receipt);
     await loadFinance();
     setSelectedCrediarioTxIds([]);
   };
@@ -1936,6 +2041,20 @@ export default function FinancePage() {
                 </div>
               </div>
             )}
+            {lastCrediarioReceipt && (
+              <div className="px-5 py-3 bg-emerald-50 border-t border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-emerald-900">
+                  Baixa de R$ {fmt(lastCrediarioReceipt.totalPaid)} registrada para {lastCrediarioReceipt.customerName}.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => printCrediarioReceipt(lastCrediarioReceipt)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer size={14} /> Reimprimir Cupom de Baixa
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2051,29 +2170,71 @@ export default function FinancePage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Categoria</label>
-                  <select
-                    value={cat}
-                    onChange={(e) => setCat(e.target.value)}
-                    className="w-full bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-3 py-2.5 rounded-xl outline-none text-xs font-medium"
-                  >
-                    {[
-                      "Despesas Fixas",
-                      "Internet & Telefone",
-                      "Salários & Pessoal",
-                      "Energia & Água",
-                      "Aluguel",
-                      "Impostos & Taxas",
-                      "Manutenção",
-                      "Fornecedores",
-                      "Vendas",
-                      "Cartões",
-                      "Outras Despesas",
-                    ].map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={cat}
+                      onChange={(e) => setCat(e.target.value)}
+                      className="flex-1 min-w-0 bg-gray-50 border border-gray-200 focus:border-blue-500 focus:bg-white text-gray-900 px-3 py-2.5 rounded-xl outline-none text-xs font-medium"
+                    >
+                      {Array.from(
+                        new Set([
+                          "Despesas Fixas",
+                          "Internet & Telefone",
+                          "Salários & Pessoal",
+                          "Energia & Água",
+                          "Aluguel",
+                          "Impostos & Taxas",
+                          "Manutenção",
+                          "Fornecedores",
+                          "Vendas",
+                          "Cartões",
+                          "Outras Despesas",
+                          ...customCategories,
+                        ])
+                      ).map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewCatInput((v) => !v)}
+                      className="px-3 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-black text-sm shrink-0 cursor-pointer"
+                      title="Adicionar nova categoria"
+                    >
+                      +
+                    </button>
+                  </div>
+                  {showNewCatInput && (
+                    <div className="flex gap-1.5 mt-2">
+                      <input
+                        type="text"
+                        value={newCatName}
+                        onChange={(e) => setNewCatName(e.target.value)}
+                        placeholder="Nome da nova categoria..."
+                        className="flex-1 min-w-0 bg-white border border-blue-300 rounded-xl px-3 py-1.5 text-xs outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = newCatName.trim();
+                          if (!trimmed) return;
+                          const next = Array.from(new Set([...customCategories, trimmed]));
+                          setCustomCategories(next);
+                          try {
+                            localStorage.setItem("CYBERTECH_FINANCE_CUSTOM_CATEGORIES", JSON.stringify(next));
+                          } catch {}
+                          setCat(trimmed);
+                          setNewCatName("");
+                          setShowNewCatInput(false);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Salvar
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">

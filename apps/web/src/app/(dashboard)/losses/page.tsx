@@ -111,6 +111,9 @@ export default function LossesAndExpirationsPage() {
   const [productSearch, setProductSearch] = useState("");
   const [selectedProductId, setSelectedProductId] = useState("");
   const [lossQuantity, setLossQuantity] = useState("1");
+  const [zeroStockFlag, setZeroStockFlag] = useState(false);
+  const [batchProductSearch, setBatchProductSearch] = useState("");
+  const [batchProductId, setBatchProductId] = useState("");
   const [lossType, setLossType] = useState<LossTypeValue>("DISCARD");
   const [lossReason, setLossReason] = useState("Avaria / Embalagem Danificada");
   const [lossSupplierId, setLossSupplierId] = useState("");
@@ -286,7 +289,12 @@ export default function LossesAndExpirationsPage() {
     e.preventDefault();
     setSubmitting(true);
     const f = new FormData(e.currentTarget);
-    const productId = f.get("productId") as string;
+    const productId = batchProductId || (f.get("productId") as string);
+    if (!productId) {
+      setSubmitting(false);
+      alert("Selecione um produto para o lote.");
+      return;
+    }
     const batchNumber = f.get("batchNumber") as string;
     const expirationDate = f.get("expirationDate") as string;
     const quantity = Number(f.get("quantity"));
@@ -818,23 +826,44 @@ export default function LossesAndExpirationsPage() {
                     className="w-full pl-9 pr-3 py-2 bg-white border border-[#c4d5ee] text-gray-900 rounded-xl outline-none focus:border-blue-500 text-xs font-medium"
                   />
                 </div>
-                <select
-                  value={selectedProductId}
-                  onChange={(e) => setSelectedProductId(e.target.value)}
-                  required
-                  className="w-full bg-white border border-[#c4d5ee] text-gray-900 px-3.5 py-2.5 rounded-xl outline-none focus:border-red-500 text-sm font-semibold"
-                >
-                  <option value="">
-                    {filteredModalProducts.length === 0
-                      ? "Nenhum produto encontrado para essa busca..."
-                      : `Selecione um produto (${filteredModalProducts.length} disponíveis)...`}
-                  </option>
-                  {filteredModalProducts.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} {p.barcode ? `[${p.barcode}]` : ""} — Estoque: {p.stock} {p.unit}
-                    </option>
-                  ))}
-                </select>
+                <div className="max-h-44 overflow-y-auto bg-white border border-[#c4d5ee] rounded-xl divide-y divide-slate-100">
+                  {filteredModalProducts.length === 0 ? (
+                    <div className="p-3 text-xs text-slate-400 text-center">
+                      Nenhum produto encontrado para essa busca...
+                    </div>
+                  ) : (
+                    filteredModalProducts.slice(0, 50).map((p) => {
+                      const isSel = selectedProductId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedProductId(p.id);
+                            if (zeroStockFlag) {
+                              setLossQuantity(String(Math.max(0.01, Number(p.stock || 0))));
+                            }
+                          }}
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                            isSel ? "bg-red-50 text-red-950 font-bold" : "hover:bg-slate-50 text-gray-800"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-bold">{p.name}</div>
+                            {p.barcode && (
+                              <div className="text-[10px] font-mono text-slate-400">{p.barcode}</div>
+                            )}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="inline-block px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
+                              {p.stock} {p.unit}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
                 {selectedProductObj && (
                   <div className="flex items-center justify-between text-[11px] text-slate-600 px-1 pt-0.5">
                     <span>
@@ -939,10 +968,30 @@ export default function LossesAndExpirationsPage() {
                     required
                     min="0.01"
                     value={lossQuantity}
-                    onChange={(e) => setLossQuantity(e.target.value)}
+                    onChange={(e) => {
+                      setZeroStockFlag(false);
+                      setLossQuantity(e.target.value);
+                    }}
                     className="w-full bg-[#f3f7fe] border border-[#c4d5ee] text-gray-900 px-4 py-2.5 rounded-xl outline-none focus:border-red-500 font-mono text-base font-bold"
                     placeholder="1"
                   />
+                  {selectedProductObj && Number(selectedProductObj.stock || 0) > 0 && (
+                    <label className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-red-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={zeroStockFlag}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setZeroStockFlag(checked);
+                          if (checked) {
+                            setLossQuantity(String(Number(selectedProductObj.stock || 0)));
+                          }
+                        }}
+                        className="rounded border-red-300 text-red-600"
+                      />
+                      <span>Zerar estoque do produto ({selectedProductObj.stock} {selectedProductObj.unit})</span>
+                    </label>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1 uppercase tracking-wider flex items-center gap-1.5">
@@ -1186,22 +1235,46 @@ export default function LossesAndExpirationsPage() {
             </div>
             <form onSubmit={handleAddBatch} className="p-5 space-y-4">
               <div className="grid grid-cols-2 gap-4">
-                <div className="col-span-2">
-                  <label className="block text-xs font-bold text-slate-600 mb-1 uppercase tracking-wider">
-                    Produto
+                <div className="col-span-2 space-y-2">
+                  <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider">
+                    Produto *
                   </label>
-                  <select
-                    name="productId"
-                    required
-                    className="w-full bg-[#f3f7fe] border border-[#c4d5ee] text-gray-900 px-4 py-3 rounded-xl outline-none focus:border-blue-500 text-sm font-semibold"
-                  >
-                    <option value="">Selecione um produto...</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.unit})
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="text"
+                    value={batchProductSearch}
+                    onChange={(e) => setBatchProductSearch(e.target.value)}
+                    placeholder="Buscar produto por nome ou código de barras..."
+                    className="w-full bg-white border border-[#c4d5ee] text-gray-900 px-3.5 py-2 rounded-xl outline-none focus:border-blue-500 text-xs font-medium"
+                  />
+                  <div className="max-h-40 overflow-y-auto bg-white border border-[#c4d5ee] rounded-xl divide-y divide-slate-100">
+                    {products
+                      .filter((p) => {
+                        const q = batchProductSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          p.name?.toLowerCase().includes(q) ||
+                          (p.barcode || "").toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 50)
+                      .map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setBatchProductId(p.id)}
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                            batchProductId === p.id
+                              ? "bg-blue-50 text-blue-900 font-bold"
+                              : "hover:bg-slate-50 text-gray-800"
+                          }`}
+                        >
+                          <span className="truncate font-semibold">{p.name}</span>
+                          <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                            {p.stock} {p.unit}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1 uppercase tracking-wider">
